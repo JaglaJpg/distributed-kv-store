@@ -9,6 +9,7 @@ import java.util.Map;
 import kv.protocol.ExecutionStatus;
 import kv.protocol.Response;
 import kv.state.StateManager;
+import kv.storage.CheckpointCoordinator;
 import kv.storage.StorageManager;
 
 /**
@@ -18,12 +19,14 @@ public class OperationProcessor {
 	private final ReplicationState repState;
 	private final StorageManager storage;
 	private final StateManager state;
+	private final CheckpointCoordinator checkpoint;
 
 
-	public OperationProcessor(ReplicationState repState, StorageManager storage, StateManager state) {
+	public OperationProcessor(ReplicationState repState, StorageManager storage, StateManager state, CheckpointCoordinator checkpoint) {
 		this.repState = repState;
 		this.storage = storage;
 		this.state = state;
+	    this.checkpoint = checkpoint;    
 	}
 
 	public synchronized Long persistOperation(long term, String[] tokens) throws IOException {
@@ -53,7 +56,7 @@ public class OperationProcessor {
 	}
 	
 	public synchronized List<Response> applyCommittedThrough()
-	        throws InterruptedException, IOException {
+	        throws Exception {
 
 	    List<Response> responses = new ArrayList<>();
 	    List<String[]> log = storage.loadLog();
@@ -78,20 +81,39 @@ public class OperationProcessor {
 	}
 
 	private Response applyCommittedOperation(String[] tokens) 
-			throws InterruptedException, IOException {
+	        throws Exception {
 
-		Response response = null;
+	    boolean isReset = tokens[0].equalsIgnoreCase("RESET");
 
-		if(!validateInput(tokens)) {
-			return new Response(ExecutionStatus.INVALID_COMMAND);
-		}
+	    if (!isReset && !validateInput(tokens)) {
+	        return new Response(ExecutionStatus.INVALID_COMMAND);
+	    }
 
-		response = state.applyOperation(tokens);
-		repState.incrementLastApplied();
-		storage.saveRepState(repState.getRepState());
+	    Response response;
+	    try (var scope = checkpoint.operationScope(isReset)) {
+	        if (isReset) {
+	            checkpoint.resetMutationCount();
+	        }
 
-		return response;
+	        response = state.applyOperation(tokens);
+	        checkpoint.incrementMutationCount();
+	        repState.incrementLastApplied();
+		    storage.saveRepState(repState.getRepState());
+	    }
+
+	    return response;
 	}
+
+	public Response executeRead(String[] tokens) throws Exception {
+	    if (!validateInput(tokens)) {
+	        return new Response(ExecutionStatus.INVALID_COMMAND);
+	    }
+
+	    try (var scope = checkpoint.operationScope(false)) {
+	        return state.applyOperation(tokens);
+	    }
+	}
+
 
 	public boolean validateInput(String[] input) {
 		if (input == null || input.length == 0) {
@@ -143,19 +165,27 @@ public class OperationProcessor {
 	}
 	
 	public Long[] retrieveBoundaryIndexAndTerm() throws IOException {
-		Long[] boundaries = new Long[1];
+		Long[] boundaries = new Long[2];
 		
 		boundaries[0] = storage.getSnapshotBoundary();
+		boundaries[1] = storage.getSnapshotTerm();
 		
 		return boundaries;
 	}
 	
-	public void installSnapshotCatchUp(String serialisedSnapshot, long boundary) throws IOException {
+	public void installSnapshotCatchUp(String serialisedSnapshot, long boundary) throws IOException { //TODO: FIX
 		Map<String, String> snapshot = storage.deserialiseSnapshot(serialisedSnapshot);
 		
-		storage.writeSnapshot(snapshot, boundary);
+		storage.writeSnapshot(snapshot, boundary, retrieveLogTerm(boundary));
 		
-		state.installSnapshot(snapshot);
+		checkpoint.enterExclusiveOperation();
+		
+		try {
+			state.installSnapshot(snapshot);
+			
+		} finally {
+			checkpoint.leaveExclusiveOperation();
+		}
 		
 		repState.installSnapshotBaseline(boundary);
 	}
@@ -168,7 +198,7 @@ public class OperationProcessor {
 		List<String[]> log = storage.loadLog();
 		
 		if (log.isEmpty()) {
-		    return 0L;
+		    return storage.getSnapshotTerm();
 		}
 		
 		String[] lastEntry = log.get(log.size()-1);
@@ -177,18 +207,8 @@ public class OperationProcessor {
 	}
 	
 	public synchronized long retrieveLogTerm(Long index) throws IOException {
-		List<String[]> log = storage.loadLog();
-		long term = -1l;
-		
-		for (String[] entry : log) {
-			if (Long.parseLong(entry[0]) != index) {
-				continue;
-			}
-			
-			term = Long.parseLong(entry[1]);
-			break;
-		}
-		
+		long term = storage.loadEntryTerm(index);
+
 		if (term != -1l) {
 			return term;
 		} else {
@@ -229,5 +249,28 @@ public class OperationProcessor {
 		
 		storage.truncateLogFrom(index);
 		repState.retreatLogEnd(index-1);
+	}
+	
+	public void waitForCheckpointSignal() {
+		checkpoint.waitForSignal();
+	}
+	
+	public void performCheckpoint()  {
+		checkpoint.requestCheckpoint();
+		
+		checkpoint.enterExclusiveOperation();
+		
+		try {
+			Map<String, String> storeCopy = state.getStoreCopy();
+			storage.writeSnapshot(storeCopy, repState.getLastApplied(), storage.loadEntryTerm(repState.getLastApplied()));
+			checkpoint.finishCheckpoint(true);
+			
+		} catch (IOException e) {
+			e.printStackTrace();
+			checkpoint.finishCheckpoint(false);
+		    
+		} finally {
+			checkpoint.leaveExclusiveOperation();
+		}
 	}
 }

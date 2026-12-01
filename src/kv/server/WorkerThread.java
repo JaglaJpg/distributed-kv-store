@@ -1,12 +1,12 @@
 package kv.server;
 
-import kv.state.StateManager;
+import kv.cluster.OperationProcessor;
 
 public class WorkerThread extends Thread {
-	private StateManager stateManager;
+	private OperationProcessor operationProcessor;
 	
-	public WorkerThread(StateManager stateManager) {
-		this.stateManager = stateManager;
+	public WorkerThread(OperationProcessor operationProcessor) {
+		this.operationProcessor = operationProcessor;
 		setName("My-System-Worker"); 
 		setDaemon(true);
 	}
@@ -14,8 +14,8 @@ public class WorkerThread extends Thread {
 	@Override
 	public void run() {
 		while (true) {
-			stateManager.waitForCheckpointSignal();
-			stateManager.performCheckpoint();
+			operationProcessor.waitForCheckpointSignal();
+			operationProcessor.performCheckpoint();
 		}
 	}
 }

@@ -81,7 +81,7 @@ public class ClusterManager {
 		
 	}
 
-	public void handleMessage(String msg, PeerConnection peer) throws IOException, InterruptedException {
+	public void handleMessage(String msg, PeerConnection peer) throws Exception {
 		if (msg.startsWith("HELLO ")) {
 			handleHello(msg, peer);
 			return;
@@ -246,7 +246,7 @@ public class ClusterManager {
 	    );
 	}
 
-	public void handleAppendEntries(String msg, PeerConnection peer) throws IOException, InterruptedException {
+	public void handleAppendEntries(String msg, PeerConnection peer) throws Exception {
 		String[] parts = msg.split("\\s+", 8);
 		
 		long term = Long.parseLong(parts[1]);
@@ -362,7 +362,7 @@ public class ClusterManager {
 		
 	}
 	
-	public void handleAppendEntriesResponse(String msg, PeerConnection peer) throws IOException, InterruptedException {
+	public void handleAppendEntriesResponse(String msg, PeerConnection peer) throws Exception {
 		String[] parts = msg.split("\\s+");
 		
 		long term = Long.parseLong(parts[1]);

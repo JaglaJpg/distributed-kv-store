@@ -35,7 +35,7 @@ public class CheckpointCoordinator {
 	public void incrementMutationCount() {
 		mutationCount.getAndIncrement();
 		
-		if(mutationCount.intValue() >= 1000) {
+		if(mutationCount.intValue() >= 5) {
 			triggerSignal();
 		}
 	}
@@ -60,13 +60,15 @@ public class CheckpointCoordinator {
 	}
 
 	
-	public synchronized void enterOperation() throws InterruptedException {
-		while(checkpointRequested) {
-			wait();
-		}
-		
-		globalLock.readLock().lock();
+	public void enterOperation() throws InterruptedException {
+	    synchronized (this) {
+	        while (checkpointRequested) {
+	            wait();
+	        }
+	    }
+	    globalLock.readLock().lock();
 	}
+
 
 	public void leaveOperation() {
 		globalLock.readLock().unlock();
@@ -80,5 +82,14 @@ public class CheckpointCoordinator {
 		globalLock.writeLock().unlock();
 	}
 	
+	public AutoCloseable operationScope(boolean exclusive) throws InterruptedException {
+	    if (exclusive) {
+	        enterExclusiveOperation();
+	        return this::leaveExclusiveOperation;
+	    } else {
+	        enterOperation();
+	        return this::leaveOperation;
+	    }
+	}
 	
 }

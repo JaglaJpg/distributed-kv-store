@@ -13,7 +13,9 @@ import kv.cluster.ElectionThread;
 import kv.cluster.OperationProcessor;
 import kv.cluster.PeerConnection;
 import kv.cluster.ReplicationState;
+import kv.state.KVSharedState;
 import kv.state.StateManager;
+import kv.storage.CheckpointCoordinator;
 import kv.storage.StorageManager;
 
 public class KVNodeC {
@@ -27,7 +29,7 @@ public class KVNodeC {
 
     public static Socket nextNodeSocket = null;
 
-    public static void main(String[] args) throws IOException, InterruptedException {
+    public static void main(String[] args) throws Exception {
 
         ServerSocket kvServerSocket = null;
         boolean listening = true;
@@ -74,14 +76,20 @@ public class KVNodeC {
             storageManager.saveRepState(repState.getRepState());
         }
 
-        StateManager stateManager = new StateManager(storageManager, repState);
+        KVSharedState state = new KVSharedState();
+		CheckpointCoordinator checkpoint = new CheckpointCoordinator(
+    	        state.initialiseState(storageManager.loadSnapshot(),storageManager.loadLog(), repState.getLastApplied()));
+		
+		StateManager stateManager = new StateManager(state);
 
-        OperationProcessor operationProcessor =
-                new OperationProcessor(
-                    repState,
-                    storageManager,
-                    stateManager
-                );
+
+		OperationProcessor operationProcessor =
+				new OperationProcessor(
+						repState,
+						storageManager,
+						stateManager,
+						checkpoint
+						);
 
         if (repState.getLastApplied() < repState.getCommitIndex()) {
             operationProcessor.applyCommittedThrough();
@@ -95,7 +103,7 @@ public class KVNodeC {
 						elecState
 						);
 
-        new WorkerThread(stateManager).start();
+        new WorkerThread(operationProcessor).start();
         new ElectionThread(clusterManager).start();
 
         try {

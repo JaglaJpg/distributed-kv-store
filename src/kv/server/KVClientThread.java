@@ -67,7 +67,7 @@ public class KVClientThread extends Thread {
                     if (action.equalsIgnoreCase("GET")) {
 
                         if(cluster.isReady()) {
-                        	response = stateManager.read(tokens);
+                        	response = operationProcessor.executeRead(tokens);
                         } else {
                         	response = new Response(ExecutionStatus.NOT_READY, "This Node is synchronising, retry shortyly");  
                         }
@@ -142,6 +142,9 @@ public class KVClientThread extends Thread {
                         "Failed to get lock when reading: " + e
                     );
                 } catch (ExecutionException e) {
+					// TODO Auto-generated catch block
+					e.printStackTrace();
+				} catch (Exception e) {
 					// TODO Auto-generated catch block
 					e.printStackTrace();
 				}

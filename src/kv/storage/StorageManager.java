@@ -106,9 +106,10 @@ public class StorageManager {
 	public Snapshot loadSnapshot() throws IOException {
 		Map<String, String> snapshotMap = new HashMap<>();
 		Long latestApplied = 0l;
+		Long lastTerm = 0l;
 
 		if (Files.notExists(snapshotPath)) {
-			return new Snapshot(snapshotMap, 0l);
+			return new Snapshot(snapshotMap, 0l, 0l);
 		}
 
 		try (FileReader fr = new FileReader(snapshotPath.toFile());
@@ -117,6 +118,10 @@ public class StorageManager {
 			String firstLine = reader.readLine();
 			String[] firstLineArray = firstLine.split(" ");
 			latestApplied = Long.parseLong(firstLineArray[firstLineArray.length - 1]);
+			
+			String secondLine = reader.readLine();
+			String[] secondLineArray = secondLine.split(" ");
+			lastTerm = Long.parseLong(secondLineArray[secondLineArray.length - 1]);
 
 			String line;
 			while ((line = reader.readLine()) != null) {
@@ -145,7 +150,7 @@ public class StorageManager {
 
 		}
 
-		return new Snapshot(snapshotMap, latestApplied);
+		return new Snapshot(snapshotMap, latestApplied, lastTerm);
 	}
 
 	private record ParsedField(String value, int nextIndex) {}
@@ -289,7 +294,7 @@ public class StorageManager {
 		}
 	}
 
-	public synchronized void writeSnapshot(Map<String, String> data, long lastApplied) throws IOException {
+	public synchronized void writeSnapshot(Map<String, String> data, long lastApplied, long lastTerm) throws IOException {
 		try (FileChannel channel = FileChannel.open(
 				tempSnapshotPath,
 				StandardOpenOption.CREATE,
@@ -304,6 +309,16 @@ public class StorageManager {
 
 			while (snapshotBoundaryLine.hasRemaining()) {
 				channel.write(snapshotBoundaryLine);
+			}
+			
+			ByteBuffer snapshotTermLine =
+					ByteBuffer.wrap(
+							("snapshot last term = " + lastTerm + System.lineSeparator())
+							.getBytes(StandardCharsets.UTF_8)
+							);
+
+			while (snapshotTermLine.hasRemaining()) {
+				channel.write(snapshotTermLine);
 			}
 
 
@@ -412,6 +427,23 @@ public class StorageManager {
 		}
 		
 		return boundary;
+	}
+	
+	public Long getSnapshotTerm() throws IOException {
+		Long term = 0L;
+		
+		if (Files.notExists(snapshotPath)) {
+		    return term;
+		}
+		
+		try (BufferedReader br = Files.newBufferedReader(snapshotPath)) {
+			br.readLine();
+			String[] line = br.readLine().split("\\s+");
+			
+			term = Long.parseLong(line[4]);
+		}
+		
+		return term;
 	}
 	
 	public String loadSerialisedSnapshot() throws IOException {
@@ -612,5 +644,31 @@ public class StorageManager {
 	        StandardCopyOption.REPLACE_EXISTING,
 	        StandardCopyOption.ATOMIC_MOVE
 	    );
+	}
+	
+	public synchronized long loadEntryTerm(long index) throws IOException {
+		if (index == 0l) {
+			return 0l;
+		}
+		
+		if (index == getSnapshotBoundary()) {
+			return getSnapshotTerm();
+		}
+		
+			
+		List<String[]> log = loadLog();
+		long term = -1l;
+		
+		for (String[] entry : log) {
+			if (Long.parseLong(entry[0]) != index) {
+				continue;
+			}
+			
+			term = Long.parseLong(entry[1]);
+			break;
+		}
+		
+		return term;
+		
 	}
 }
