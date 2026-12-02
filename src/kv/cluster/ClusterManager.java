@@ -8,7 +8,6 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -68,7 +67,7 @@ public class ClusterManager {
 		peer.queueMessage("HELLO " + nodeId);
 	}
 
-	public void sendHeartbeat() throws IOException {
+	public void sendHeartbeat() throws InterruptedException, Exception {
 		synchronized(electionLock) {
 			if (role != NodeRole.LEADER) {
 				return;
@@ -102,7 +101,15 @@ public class ClusterManager {
 			handleAppendEntriesResponse(msg, peer);
 			return;
 			
-		}else if (msg.startsWith("RESULT ")) {
+		} else if (msg.startsWith("INSTALL_SNAPSHOT ")) {
+			handleInstallSnapshot(msg, peer);
+			return;
+			
+		} else if (msg.startsWith("INSTALL_SNAPSHOT_RESPONSE ")) {
+			handleInstallSnapshotResponse(msg, peer);
+			return;
+			
+		} else if (msg.startsWith("RESULT ")) {
 			handleResult(msg, peer);
 			return;
 			
@@ -119,7 +126,7 @@ public class ClusterManager {
 	}
 
 	public Response handleClientMutation(String[] tokens)
-	        throws InterruptedException, ExecutionException, IOException {
+	        throws Exception {
 
 	    long requestId;
 	    CompletableFuture<Response> future = new CompletableFuture<>();
@@ -195,7 +202,7 @@ public class ClusterManager {
 		}
 	}	
 	
-	public void sendAppendEntries(String followerId) throws IOException {
+	public void sendAppendEntries(String followerId) throws Exception {
 
 	    FollowerProgress progress = followerProgress.get(followerId);
 
@@ -203,47 +210,59 @@ public class ClusterManager {
 	    long nextIndex = progress.nextIndex;
 	    long prevLogIndex = nextIndex - 1;
 
-	    long prevLogTerm;
-
-	    if (prevLogIndex == 0L) {
-	        prevLogTerm = 0L;
-
-	    } else if (prevLogIndex == operationProcessor.retrieveBoundaryIndexAndTerm()[0]) {
-	        prevLogTerm = operationProcessor.retrieveBoundaryIndexAndTerm()[1];
-	        // TODO: Snapshot boundary term support is not yet working correctly
-
-	    } else {
-	        prevLogTerm = operationProcessor.retrieveLogTerm(prevLogIndex);
-	    }
-
-	    long leaderCommit = repState.getCommitIndex();
-
-	    int entryCount = 0;
-	    String entryPayload = "";
-
-	    if (nextIndex <= repState.getLogEnd()) {
-
-	        String[] entry = operationProcessor.retrieveEntry(nextIndex);
-
-	        entryCount = 1;
-	        entryPayload = " " + String.join(" ", entry);
-	    }
-
 	    PeerConnection peer = peers.get(followerId);
 
 	    if (peer == null) {
 	        return;
 	    }
 
-	    peer.queueMessage(
-	            "APPEND_ENTRIES " + term + " "
-	            + nodeId + " "
-	            + prevLogIndex + " "
-	            + prevLogTerm + " "
-	            + leaderCommit + " "
-	            + entryCount
-	            + entryPayload
-	    );
+	    String message;
+
+	    try (var scope = operationProcessor.replicationScope()) {
+
+	        Long[] boundaries = operationProcessor.retrieveBoundaryIndexAndTerm();
+
+	        if (prevLogIndex < boundaries[0]) {
+
+	            String[] snapshot = operationProcessor.prepareSnapshotTransfer();
+
+	            message = "INSTALL_SNAPSHOT " + term + " " + nodeId + " "
+	                    + snapshot[0] + " " + snapshot[1] + " " + snapshot[2];
+
+	        } else {
+
+	            long prevLogTerm;
+
+	            if (prevLogIndex == boundaries[0]) {
+	                prevLogTerm = boundaries[1];
+	            } else {
+	                prevLogTerm = operationProcessor.retrieveLogTerm(prevLogIndex);
+	            }
+
+	            long leaderCommit = repState.getCommitIndex();
+
+	            int entryCount = 0;
+	            String entryPayload = "";
+
+	            if (nextIndex <= repState.getLogEnd()) {
+
+	                String[] entry = operationProcessor.retrieveEntry(nextIndex);
+
+	                entryCount = 1;
+	                entryPayload = " " + String.join(" ", entry);
+	            }
+
+	            message = "APPEND_ENTRIES " + term + " "
+	                    + nodeId + " "
+	                    + prevLogIndex + " "
+	                    + prevLogTerm + " "
+	                    + leaderCommit + " "
+	                    + entryCount
+	                    + entryPayload;
+	        }
+	    }
+
+	    peer.queueMessage(message);
 	}
 
 	public void handleAppendEntries(String msg, PeerConnection peer) throws Exception {
@@ -263,85 +282,87 @@ public class ClusterManager {
 				return;
 			}
 			
-			if (prevLogIndex > repState.getLogEnd()) {
-			    peer.queueMessage("APPEND_ENTRIES_RESPONSE "
-			            + elecState.getCurrentTerm() + " false " + prevLogIndex);
-			    return;
-			}
-			
-			try {
-				Long myPrevLogTerm;
-
-				if (prevLogIndex == 0L) {
-					myPrevLogTerm = 0L;
-
-				} else if (prevLogIndex == operationProcessor.retrieveBoundaryIndexAndTerm()[0]) {
-					myPrevLogTerm = operationProcessor.retrieveBoundaryIndexAndTerm()[1];
-					// TODO: Snapshot boundary term support
-
-				} else {
-					myPrevLogTerm = operationProcessor.retrieveLogTerm(prevLogIndex);
+			try (var scope = operationProcessor.replicationScope()) {
+				
+				if (prevLogIndex > repState.getLogEnd()) {
+				    peer.queueMessage("APPEND_ENTRIES_RESPONSE "
+				            + elecState.getCurrentTerm() + " false " + prevLogIndex);
+				    return;
 				}
+				
+				try {
+					Long myPrevLogTerm;
 
-				if (myPrevLogTerm != prevLogTerm) {
+					if (prevLogIndex == 0L) {
+						myPrevLogTerm = 0L;
+
+					} else if (prevLogIndex == operationProcessor.retrieveBoundaryIndexAndTerm()[0]) {
+						myPrevLogTerm = operationProcessor.retrieveBoundaryIndexAndTerm()[1];
+						// TODO: Snapshot boundary term support
+
+					} else {
+						myPrevLogTerm = operationProcessor.retrieveLogTerm(prevLogIndex);
+					}
+
+					if (myPrevLogTerm != prevLogTerm) {
+						peer.queueMessage("APPEND_ENTRIES_RESPONSE " + elecState.getCurrentTerm() + " false " + prevLogIndex);
+						return;
+					}
+					
+				} catch (IllegalStateException e) {
 					peer.queueMessage("APPEND_ENTRIES_RESPONSE " + elecState.getCurrentTerm() + " false " + prevLogIndex);
 					return;
 				}
 				
-			} catch (IllegalStateException e) {
-				peer.queueMessage("APPEND_ENTRIES_RESPONSE " + elecState.getCurrentTerm() + " false " + prevLogIndex);
-				return;
+				
+				// Process incoming log entry (if present)
+				if (entryCount == 1) {
+
+				    // WAL entry format: index term operation...
+				    String[] entry = parts[7].split("\\s+", 3);
+
+				    long logIndex = Long.parseLong(entry[0]);
+				    long entryTerm = Long.parseLong(entry[1]);
+				    String[] tokens = entry[2].split("\\s+");
+
+				    // The entry must immediately follow prevLogIndex
+				    if (logIndex != prevLogIndex + 1) {
+				        peer.queueMessage("APPEND_ENTRIES_RESPONSE "
+				                + elecState.getCurrentTerm() + " false " + prevLogIndex);
+				        return;
+				    }
+
+				    long logEnd = repState.getLogEnd();
+
+				    // CASE 3: Current entry missing
+				    if (logIndex > logEnd) {
+
+				        operationProcessor.persistOperation(entryTerm, tokens);
+
+				    } else {
+
+				        // CASE 4: Current entry already exists
+				        long myEntryTerm = operationProcessor.retrieveLogTerm(logIndex);
+
+				        if (myEntryTerm == entryTerm) {
+
+				            // CASE 4A: Same entry, nothing to change
+
+				        } else {
+				            // CASE 4B: Conflicting entry
+				            try {
+				                operationProcessor.truncateUncommittedFrom(logIndex);
+				                operationProcessor.persistOperation(entryTerm, tokens);
+				            } catch (IllegalStateException e) {
+				                peer.queueMessage("APPEND_ENTRIES_RESPONSE "
+				                        + elecState.getCurrentTerm() + " false " + prevLogIndex);
+				                return;
+				            }
+				        } 
+				    }
+				}
 			}
 			
-			
-			// Process incoming log entry (if present)
-			if (entryCount == 1) {
-
-			    // WAL entry format: index term operation...
-			    String[] entry = parts[7].split("\\s+", 3);
-
-			    long logIndex = Long.parseLong(entry[0]);
-			    long entryTerm = Long.parseLong(entry[1]);
-			    String[] tokens = entry[2].split("\\s+");
-
-			    // The entry must immediately follow prevLogIndex
-			    if (logIndex != prevLogIndex + 1) {
-			        peer.queueMessage("APPEND_ENTRIES_RESPONSE "
-			                + elecState.getCurrentTerm() + " false " + prevLogIndex);
-			        return;
-			    }
-
-			    long logEnd = repState.getLogEnd();
-
-			    // CASE 3: Current entry missing
-			    if (logIndex > logEnd) {
-
-			        operationProcessor.persistOperation(entryTerm, tokens);
-
-			    } else {
-
-			        // CASE 4: Current entry already exists
-			        long myEntryTerm = operationProcessor.retrieveLogTerm(logIndex);
-
-			        if (myEntryTerm == entryTerm) {
-
-			            // CASE 4A: Same entry, nothing to change
-
-			        } else {
-			            // CASE 4B: Conflicting entry
-			            try {
-			                operationProcessor.truncateUncommittedFrom(logIndex);
-			                operationProcessor.persistOperation(entryTerm, tokens);
-			            } catch (IllegalStateException e) {
-			                peer.queueMessage("APPEND_ENTRIES_RESPONSE "
-			                        + elecState.getCurrentTerm() + " false " + prevLogIndex);
-			                return;
-			            }
-			        } 
-			    }
-			}
-			
-			// Advance follower commit index
 			long confirmedIndex = prevLogIndex + entryCount;
 
 			long newCommitIndex = Math.min(leaderCommit, confirmedIndex);
@@ -498,7 +519,7 @@ public class ClusterManager {
 		peers.put(peerId, peer);
 	}
 
-	public void handleForward(String msg, PeerConnection peer) throws IOException, InterruptedException {
+	public void handleForward(String msg, PeerConnection peer) throws Exception {
 		 synchronized (electionLock) {
 
 		        if (role != NodeRole.LEADER) {
@@ -571,6 +592,74 @@ public class ClusterManager {
 		}
 	}
 
+	public void handleInstallSnapshot(String msg, PeerConnection peer) throws IOException {
+		String[] parts = msg.split("\\s+", 6);
+		
+		Long term = Long.parseLong(parts[1]);
+		String leaderId = parts[2];
+		Long boundaryIndex = Long.parseLong(parts[3]);
+		Long boundaryTerm = Long.parseLong(parts[4]);
+		String serialisedSnapshot = parts.length == 6 ? parts[5] : "";
+		
+		synchronized (electionLock) {
+			if (!acceptLeader(term, leaderId)) {
+				peer.queueMessage("INSTALL_SNAPSHOT_RESPONSE " + elecState.getCurrentTerm() 
+				+ " " + false + " " +  boundaryIndex);
+				return;
+			}
+			
+			if (boundaryIndex <= repState.getCommitIndex()) {
+				peer.queueMessage("INSTALL_SNAPSHOT_RESPONSE " + elecState.getCurrentTerm() 
+				+ " " + true + " " +  boundaryIndex);
+				return;
+			}
+			
+			operationProcessor.installSnapshotCatchUp(serialisedSnapshot, boundaryIndex, boundaryTerm);
+			peer.queueMessage("INSTALL_SNAPSHOT_RESPONSE " + elecState.getCurrentTerm() 
+			+ " " + true + " " +  boundaryIndex);
+			
+		}
+	}
+	
+	public void handleInstallSnapshotResponse(String msg, PeerConnection peer) throws Exception {
+		String[] parts = msg.split("\\s+");
+		
+		Long followerTerm = Long.parseLong(parts[1]);
+		Boolean success = Boolean.parseBoolean(parts[2]);
+		Long boundaryIndex = Long.parseLong(parts[3]);
+		
+		synchronized (electionLock) {
+			if (followerTerm > elecState.getCurrentTerm()) {
+				stepDown();
+				elecState.observeHigherTerm(followerTerm);
+				operationProcessor.persistElecState(elecState.getElectionState());
+				return;
+				
+			} else if (followerTerm < elecState.getCurrentTerm() || role != NodeRole.LEADER) {
+				return;
+				
+			} 
+			
+			
+			FollowerProgress follower = followerProgress.get(peer.getPeerId());
+			
+			if (follower == null) {
+				return;
+			}
+			
+			if (success) {
+				if (boundaryIndex <= 0 || boundaryIndex > repState.getCommitIndex()) {
+					return;
+				}
+				
+				follower.matchIndex = Math.max(follower.matchIndex, boundaryIndex);
+				follower.nextIndex = follower.matchIndex + 1;
+				sendAppendEntries(peer.getPeerId());
+			}
+			
+		}
+		
+	}
 
 	public void handleRequestVote(String msg, PeerConnection peer) throws IOException {
 		synchronized (electionLock) {
@@ -615,7 +704,7 @@ public class ClusterManager {
 		}
 	}
 	
-	public void handleVoteResponse(String msg, PeerConnection peer) throws IOException {
+	public void handleVoteResponse(String msg, PeerConnection peer) throws InterruptedException, Exception {
 		synchronized (electionLock) {
 			String[] parts = msg.split("\\s+");
 			
@@ -710,7 +799,7 @@ public class ClusterManager {
 		}
 	}
 
-	public void becomeLeader() throws IOException {
+	public void becomeLeader() throws InterruptedException, Exception {
 		role = NodeRole.LEADER;
 		opStatus = OperationalStatus.SYNCING;
 		leaderId = nodeId;

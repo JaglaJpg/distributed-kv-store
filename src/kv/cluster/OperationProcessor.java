@@ -10,6 +10,7 @@ import kv.protocol.ExecutionStatus;
 import kv.protocol.Response;
 import kv.state.StateManager;
 import kv.storage.CheckpointCoordinator;
+import kv.storage.Snapshot;
 import kv.storage.StorageManager;
 
 /**
@@ -155,10 +156,12 @@ public class OperationProcessor {
 	}
 	
 	public String[] prepareSnapshotTransfer() throws IOException {
-		String[] transferSnapshot = new String[2];
-		
-		transferSnapshot[0] = "" + storage.getSnapshotBoundary();
-		transferSnapshot[1] = storage.loadSerialisedSnapshot();
+		String[] transferSnapshot = new String[3];
+		Snapshot snapshot = storage.loadSnapshot();
+
+		transferSnapshot[0] = "" + snapshot.getCheckNum();
+		transferSnapshot[1] = "" + snapshot.getTerm();
+		transferSnapshot[2] = storage.serialiseSnapshot(snapshot.getSnapshot());
 		
 		return transferSnapshot;
 		
@@ -173,21 +176,25 @@ public class OperationProcessor {
 		return boundaries;
 	}
 	
-	public void installSnapshotCatchUp(String serialisedSnapshot, long boundary) throws IOException { //TODO: FIX
+	public void installSnapshotCatchUp(String serialisedSnapshot, long boundaryIndex, long boundaryTerm) throws IOException { //TODO: FIX
 		Map<String, String> snapshot = storage.deserialiseSnapshot(serialisedSnapshot);
-		
-		storage.writeSnapshot(snapshot, boundary, retrieveLogTerm(boundary));
-		
+		boolean retainSuffix = true;
+	
 		checkpoint.enterExclusiveOperation();
 		
 		try {
+			if (storage.loadEntryTerm(boundaryIndex) != boundaryTerm) {
+				retainSuffix = false;
+			}
+			storage.writeSnapshotInstallIntent(boundaryIndex, boundaryTerm, retainSuffix);
+			storage.writeSnapshot(snapshot, boundaryIndex, boundaryTerm, retainSuffix);
 			state.installSnapshot(snapshot);
-			
+			repState.installSnapshotBaseline(boundaryIndex, retainSuffix);
+			storage.saveRepState(repState.getRepState());
+			storage.clearSnapshotInstallIntent();
 		} finally {
 			checkpoint.leaveExclusiveOperation();
 		}
-		
-		repState.installSnapshotBaseline(boundary);
 	}
 	
 	public synchronized void persistElecState(String[] elecState) throws IOException {
@@ -262,7 +269,7 @@ public class OperationProcessor {
 		
 		try {
 			Map<String, String> storeCopy = state.getStoreCopy();
-			storage.writeSnapshot(storeCopy, repState.getLastApplied(), storage.loadEntryTerm(repState.getLastApplied()));
+			storage.writeSnapshot(storeCopy, repState.getLastApplied(), storage.loadEntryTerm(repState.getLastApplied()), true);
 			checkpoint.finishCheckpoint(true);
 			
 		} catch (IOException e) {
@@ -272,5 +279,55 @@ public class OperationProcessor {
 		} finally {
 			checkpoint.leaveExclusiveOperation();
 		}
+	}
+	
+	public AutoCloseable replicationScope() throws InterruptedException {
+	    return checkpoint.operationScope(false);
+	}
+	
+	public static void recoverPendingSnapshotInstall(
+	        StorageManager storage,
+	        ReplicationState repState) throws IOException {
+
+	    String[] intent = storage.loadSnapshotInstallIntent();
+
+	    if (intent == null) {
+	        return;
+	    }
+
+	    long boundaryIndex = Long.parseLong(intent[0]);
+	    long boundaryTerm = Long.parseLong(intent[1]);
+	    boolean retainSuffix = Boolean.parseBoolean(intent[2]);
+
+	    long snapshotBoundary = storage.getSnapshotBoundary();
+	    long snapshotTerm = storage.getSnapshotTerm();
+
+	    // Snapshot replacement never occurred.
+	    if (snapshotBoundary < boundaryIndex) {
+	        storage.clearSnapshotInstallIntent();
+	        return;
+	    }
+
+	    // Unexpected snapshot metadata.
+	    if (snapshotBoundary != boundaryIndex ||
+	            snapshotTerm != boundaryTerm) {
+	        throw new IOException(
+	                "Snapshot does not match pending installation intent");
+	    }
+
+	    // Finish the intended WAL modification.
+	    if (retainSuffix) {
+	        storage.compactLogThrough(boundaryIndex);
+	    } else {
+	        storage.truncateLogFrom(1L);
+	    }
+
+	    // Repair replication metadata.
+	    repState.installSnapshotBaseline(boundaryIndex, retainSuffix);
+
+	    storage.saveRepState(repState.getRepState());
+
+	    // Installation is now complete.
+	    storage.clearSnapshotInstallIntent();
 	}
 }

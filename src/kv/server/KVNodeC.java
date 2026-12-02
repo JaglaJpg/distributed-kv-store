@@ -38,6 +38,9 @@ public class KVNodeC {
 
         Long[] savedRepState = storageManager.loadRepState();
         ReplicationState repState = new ReplicationState(savedRepState);
+        
+        OperationProcessor.recoverPendingSnapshotInstall(
+		        storageManager, repState);
 		
 		String[] savedElecState = storageManager.loadElecState();
 		ElectionState elecState = new ElectionState(savedElecState);

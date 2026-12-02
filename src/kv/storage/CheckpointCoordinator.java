@@ -35,7 +35,7 @@ public class CheckpointCoordinator {
 	public void incrementMutationCount() {
 		mutationCount.getAndIncrement();
 		
-		if(mutationCount.intValue() >= 5) {
+		if(mutationCount.intValue() >= 3) {
 			triggerSignal();
 		}
 	}

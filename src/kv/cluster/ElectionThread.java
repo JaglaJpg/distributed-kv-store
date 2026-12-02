@@ -34,6 +34,12 @@ public class ElectionThread extends Thread{
 						clusterManager.sendHeartbeat();
 					} catch (IOException e) {
 						e.printStackTrace();
+					} catch (InterruptedException e) {
+						// TODO Auto-generated catch block
+						e.printStackTrace();
+					} catch (Exception e) {
+						// TODO Auto-generated catch block
+						e.printStackTrace();
 					}
 					lastHeartBeatTime = currentTime;
 				}

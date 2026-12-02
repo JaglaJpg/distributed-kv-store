@@ -60,10 +60,16 @@ public class ReplicationState {
         return lastApplied;
     }
 
-    public synchronized void installSnapshotBaseline(Long boundary) {
-    	commitIndex = boundary;
-    	logEnd = boundary;
+    public synchronized void installSnapshotBaseline(Long boundary, boolean retainSuffix) {
     	lastApplied = boundary;
+    	commitIndex = boundary;
+    	
+    	if (retainSuffix) {
+    		logEnd = Math.max(boundary, logEnd);
+    	} else {
+    		logEnd = boundary;
+    	}
+    	
     }
     
     public synchronized void reconcileSnapshotBoundary(long boundary) {

@@ -17,93 +17,99 @@ import java.util.Map;
 
 public class StorageManager {
 
-    private static final Path DATA_DIRECTORY = Path.of("data");
+	private static final Path DATA_DIRECTORY = Path.of("data");
 
-    private static final String LOG_FILE = "operations.log";
-    private static final String SNAPSHOT_FILE = "snapshot.dat";
-    private static final String TEMP_SNAPSHOT_FILE = "snapshot.tmp";
-    private static final String REP_STATE_FILE = "replication.meta";
-    private static final String TEMP_LOG_FILE = "operations.tmp";
-    private static final String TEMP_REP_STATE_FILE = "replication.tmp";
-    private static final String ELEC_STATE_FILE = "election.meta";
-    private static final String TEMP_ELEC_STATE_FILE = "election.tmp";
+	private static final String LOG_FILE = "operations.log";
+	private static final String SNAPSHOT_FILE = "snapshot.dat";
+	private static final String TEMP_SNAPSHOT_FILE = "snapshot.tmp";
+	private static final String REP_STATE_FILE = "replication.meta";
+	private static final String TEMP_LOG_FILE = "operations.tmp";
+	private static final String TEMP_REP_STATE_FILE = "replication.tmp";
+	private static final String ELEC_STATE_FILE = "election.meta";
+	private static final String TEMP_ELEC_STATE_FILE = "election.tmp";
+	private static final String PENDING_SNAPSHOT_FILE = "snapshot-install.pending";
+	private static final String TEMP_PENDING_SNAPSHOT_FILE = "snapshot-install.tmp";
 
-    private final Path nodeDir;
-    private final Path logPath;
-    private final Path snapshotPath;
-    private final Path tempSnapshotPath;
-    private final Path repStatePath;
-    private final Path tempLogPath;
-    private final Path tempRepStatePath;
-    private final Path elecStatePath;
-    private final Path tempElecStatePath;
+	private final Path nodeDir;
+	private final Path logPath;
+	private final Path snapshotPath;
+	private final Path tempSnapshotPath;
+	private final Path repStatePath;
+	private final Path tempLogPath;
+	private final Path tempRepStatePath;
+	private final Path elecStatePath;
+	private final Path tempElecStatePath;
+	private final Path pendingSnapshotPath;
+	private final Path tempPendingSnapshotPath;
 
-    public StorageManager(String nodeId) throws IOException {
+	public StorageManager(String nodeId) throws IOException {
 
-        this.nodeDir = DATA_DIRECTORY.resolve(nodeId);
+		this.nodeDir = DATA_DIRECTORY.resolve(nodeId);
 
-        this.logPath = nodeDir.resolve(LOG_FILE);
-        this.snapshotPath = nodeDir.resolve(SNAPSHOT_FILE);
-        this.tempSnapshotPath = nodeDir.resolve(TEMP_SNAPSHOT_FILE);
-        this.repStatePath = nodeDir.resolve(REP_STATE_FILE);
-        this.tempLogPath = nodeDir.resolve(TEMP_LOG_FILE);
-        this.tempRepStatePath = nodeDir.resolve(TEMP_REP_STATE_FILE);
-        this.elecStatePath = nodeDir.resolve(ELEC_STATE_FILE);
-        this.tempElecStatePath = nodeDir.resolve(TEMP_ELEC_STATE_FILE);
+		this.logPath = nodeDir.resolve(LOG_FILE);
+		this.snapshotPath = nodeDir.resolve(SNAPSHOT_FILE);
+		this.tempSnapshotPath = nodeDir.resolve(TEMP_SNAPSHOT_FILE);
+		this.repStatePath = nodeDir.resolve(REP_STATE_FILE);
+		this.tempLogPath = nodeDir.resolve(TEMP_LOG_FILE);
+		this.tempRepStatePath = nodeDir.resolve(TEMP_REP_STATE_FILE);
+		this.elecStatePath = nodeDir.resolve(ELEC_STATE_FILE);
+		this.tempElecStatePath = nodeDir.resolve(TEMP_ELEC_STATE_FILE);
+		this.pendingSnapshotPath = nodeDir.resolve(PENDING_SNAPSHOT_FILE);
+		this.tempPendingSnapshotPath = nodeDir.resolve(TEMP_PENDING_SNAPSHOT_FILE);
 
-        Files.createDirectories(nodeDir);
-        
-        Files.deleteIfExists(tempSnapshotPath);
-        Files.deleteIfExists(tempLogPath);
-        Files.deleteIfExists(tempRepStatePath);
-        Files.deleteIfExists(tempElecStatePath);
+		Files.createDirectories(nodeDir);
 
-        if (Files.notExists(logPath)) {
-            Files.createFile(logPath);
-        }
+		Files.deleteIfExists(tempSnapshotPath);
+		Files.deleteIfExists(tempLogPath);
+		Files.deleteIfExists(tempRepStatePath);
+		Files.deleteIfExists(tempElecStatePath);
+		Files.deleteIfExists(tempPendingSnapshotPath);
 
-        byte[] bytes = Files.readAllBytes(logPath);
+		if (Files.notExists(logPath)) {
+			Files.createFile(logPath);
+		}
 
-        String content = new String(bytes, StandardCharsets.UTF_8);
+		byte[] bytes = Files.readAllBytes(logPath);
 
-        if (!content.isEmpty()
-                && !content.endsWith(System.lineSeparator())) {
+		String content = new String(bytes, StandardCharsets.UTF_8);
 
-            int lastSeparator =
-                    content.lastIndexOf(System.lineSeparator());
+		if (!content.isEmpty()
+				&& !content.endsWith(System.lineSeparator())) {
 
-            String validPart = "";
+			int lastSeparator =
+					content.lastIndexOf(System.lineSeparator());
 
-            if (lastSeparator != -1) {
-                validPart =
-                        content.substring(
-                                0,
-                                lastSeparator
-                                + System.lineSeparator().length()
-                        );
-            }
+			String validPart = "";
 
-            try (FileChannel channel = FileChannel.open(
-                    logPath,
-                    StandardOpenOption.WRITE,
-                    StandardOpenOption.TRUNCATE_EXISTING)) {
+			if (lastSeparator != -1) {
+				validPart =
+						content.substring(
+								0,
+								lastSeparator
+								+ System.lineSeparator().length()
+								);
+			}
 
-                ByteBuffer buffer =
-                        ByteBuffer.wrap(
-                                validPart.getBytes(StandardCharsets.UTF_8)
-                        );
+			try (FileChannel channel = FileChannel.open(
+					logPath,
+					StandardOpenOption.WRITE,
+					StandardOpenOption.TRUNCATE_EXISTING)) {
 
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
-                }
+				ByteBuffer buffer =
+						ByteBuffer.wrap(
+								validPart.getBytes(StandardCharsets.UTF_8)
+								);
 
-                channel.force(true);
-            }
-        }
-    }
+				while (buffer.hasRemaining()) {
+					channel.write(buffer);
+				}
 
+				channel.force(true);
+			}
+		}
+	}
 
-	public Snapshot loadSnapshot() throws IOException {
+	public synchronized Snapshot loadSnapshot() throws IOException {
 		Map<String, String> snapshotMap = new HashMap<>();
 		Long latestApplied = 0l;
 		Long lastTerm = 0l;
@@ -118,7 +124,7 @@ public class StorageManager {
 			String firstLine = reader.readLine();
 			String[] firstLineArray = firstLine.split(" ");
 			latestApplied = Long.parseLong(firstLineArray[firstLineArray.length - 1]);
-			
+
 			String secondLine = reader.readLine();
 			String[] secondLineArray = secondLine.split(" ");
 			lastTerm = Long.parseLong(secondLineArray[secondLineArray.length - 1]);
@@ -237,7 +243,6 @@ public class StorageManager {
 		return operations;
 	}
 
-	
 	public synchronized void appendOperation(long operationNum, long term, String[] tokens) throws IOException {
 		String command = tokens[0].toUpperCase();
 
@@ -260,41 +265,41 @@ public class StorageManager {
 		String record = operation + System.lineSeparator();
 
 		try (FileChannel channel = FileChannel.open(
-		        logPath,
-		        StandardOpenOption.CREATE,
-		        StandardOpenOption.WRITE)) {
+				logPath,
+				StandardOpenOption.CREATE,
+				StandardOpenOption.WRITE)) {
 
-		    long originalSize = channel.size();
-		    channel.position(originalSize);
+			long originalSize = channel.size();
+			channel.position(originalSize);
 
-		    try {
-		        ByteBuffer buffer = ByteBuffer.wrap(
-		                record.getBytes(StandardCharsets.UTF_8)
-		        );
+			try {
+				ByteBuffer buffer = ByteBuffer.wrap(
+						record.getBytes(StandardCharsets.UTF_8)
+						);
 
-		        while (buffer.hasRemaining()) {
-		            channel.write(buffer);
-		        }
+				while (buffer.hasRemaining()) {
+					channel.write(buffer);
+				}
 
-		        channel.force(true);
+				channel.force(true);
 
-		    }catch (IOException appendFailure) {
-		            try {
-		                channel.truncate(originalSize);
-		                channel.force(true);
-		            } catch (IOException rollbackFailure) {
-		                System.err.println(
-		                    "FATAL: WAL rollback failed: " + rollbackFailure.getMessage()
-		                );
-		                System.exit(1);
-		            }
+			}catch (IOException appendFailure) {
+				try {
+					channel.truncate(originalSize);
+					channel.force(true);
+				} catch (IOException rollbackFailure) {
+					System.err.println(
+							"FATAL: WAL rollback failed: " + rollbackFailure.getMessage()
+							);
+					System.exit(1);
+				}
 
-		            throw appendFailure;
-		        }
+				throw appendFailure;
+			}
 		}
 	}
 
-	public synchronized void writeSnapshot(Map<String, String> data, long lastApplied, long lastTerm) throws IOException {
+	public synchronized void writeSnapshot(Map<String, String> data, long lastApplied, long lastTerm, boolean retainSuffix) throws IOException {
 		try (FileChannel channel = FileChannel.open(
 				tempSnapshotPath,
 				StandardOpenOption.CREATE,
@@ -310,7 +315,7 @@ public class StorageManager {
 			while (snapshotBoundaryLine.hasRemaining()) {
 				channel.write(snapshotBoundaryLine);
 			}
-			
+
 			ByteBuffer snapshotTermLine =
 					ByteBuffer.wrap(
 							("snapshot last term = " + lastTerm + System.lineSeparator())
@@ -339,17 +344,22 @@ public class StorageManager {
 		}
 
 		Files.move(
-			    tempSnapshotPath,
-			    snapshotPath,
-			    StandardCopyOption.REPLACE_EXISTING,
-			    StandardCopyOption.ATOMIC_MOVE
-			);
+				tempSnapshotPath,
+				snapshotPath,
+				StandardCopyOption.REPLACE_EXISTING,
+				StandardCopyOption.ATOMIC_MOVE
+				);
 
+		if (retainSuffix) {
 			compactLogThrough(lastApplied);
+		} else {
+			truncateLogFrom(1L);
+		}
+		
+		
 	}
 
 	public synchronized void saveRepState(Long[] repState) throws IOException {
-
 		try (FileChannel channel = FileChannel.open(
 				tempRepStatePath,
 				StandardOpenOption.CREATE,
@@ -369,7 +379,7 @@ public class StorageManager {
 
 			channel.force(true);
 		}
-		
+
 		Files.move(
 				tempRepStatePath, 
 				repStatePath, 
@@ -381,97 +391,95 @@ public class StorageManager {
 
 	public Long[] loadRepState() throws IOException {
 
-	    if (Files.notExists(repStatePath)) {
-	        return new Long[] {0L, 0L, 0L};
-	    }
+		if (Files.notExists(repStatePath)) {
+			return new Long[] {0L, 0L, 0L};
+		}
 
-	    Long[] repState = new Long[3];
-	    int i = 0;
+		Long[] repState = new Long[3];
+		int i = 0;
 
-	    try (BufferedReader reader = Files.newBufferedReader(repStatePath)) {
-	        String line;
+		try (BufferedReader reader = Files.newBufferedReader(repStatePath)) {
+			String line;
 
-	        while ((line = reader.readLine()) != null) {
+			while ((line = reader.readLine()) != null) {
 
-	            if (line.isBlank()) {
-	                continue;
-	            }
+				if (line.isBlank()) {
+					continue;
+				}
 
-	            if (i >= repState.length) {
-	                throw new IOException("Invalid replication state file");
-	            }
+				if (i >= repState.length) {
+					throw new IOException("Invalid replication state file");
+				}
 
-	            repState[i] = Long.parseLong(line.trim());
-	            i++;
-	        }
-	    }
+				repState[i] = Long.parseLong(line.trim());
+				i++;
+			}
+		}
 
-	    if (i != 3) {
-	        throw new IOException("Invalid replication state file");
-	    }
+		if (i != 3) {
+			throw new IOException("Invalid replication state file");
+		}
 
-	    return repState;
+		return repState;
 	}
-	
+
 	public Long getSnapshotBoundary() throws IOException {
 		Long boundary = 0L;
-		
+
 		if (Files.notExists(snapshotPath)) {
-		    return boundary;
+			return boundary;
 		}
-		
+
 		try (BufferedReader br = Files.newBufferedReader(snapshotPath)) {
 			String[] line = br.readLine().split("\\s+");
-			
+
 			boundary = Long.parseLong(line[4]);
 		}
-		
+
 		return boundary;
 	}
-	
+
 	public Long getSnapshotTerm() throws IOException {
 		Long term = 0L;
-		
+
 		if (Files.notExists(snapshotPath)) {
-		    return term;
+			return term;
 		}
-		
+
 		try (BufferedReader br = Files.newBufferedReader(snapshotPath)) {
 			br.readLine();
 			String[] line = br.readLine().split("\\s+");
-			
+
 			term = Long.parseLong(line[4]);
 		}
-		
+
 		return term;
 	}
-	
-	public String loadSerialisedSnapshot() throws IOException {
-		Map<String, String> data = loadSnapshot().getSnapshot();
-		
-	    StringBuilder snapshot = new StringBuilder();
 
-	    for (Map.Entry<String, String> entry : data.entrySet()) {
-	        String key = entry.getKey();
-	        String value = entry.getValue();
+	public String serialiseSnapshot(Map<String, String> unserialisedSnapshot) throws IOException {
+		StringBuilder snapshot = new StringBuilder();
 
-	        snapshot.append(key.length())
-	                .append(":")
-	                .append(key)
-	                .append(value.length())
-	                .append(":")
-	                .append(value);
-	        
-	    }
+		for (Map.Entry<String, String> entry : unserialisedSnapshot.entrySet()) {
+			String key = entry.getKey();
+			String value = entry.getValue();
 
-	    return snapshot.toString();
+			snapshot.append(key.length())
+			.append(":")
+			.append(key)
+			.append(value.length())
+			.append(":")
+			.append(value);
+
+		}
+
+		return snapshot.toString();
 	}
-	
+
 	public Map<String, String> deserialiseSnapshot(String serialisedSnapshot) {
 		Map<String, String> snapshotMap = new HashMap<>();
-	
+
 		int index = 0;
-		
+
 		while (index < serialisedSnapshot.length()) {
 
 			int colon = serialisedSnapshot.indexOf(':', index);
@@ -490,10 +498,10 @@ public class StorageManager {
 
 			snapshotMap.put(key, value);
 		}
-		
+
 		return snapshotMap;
 	}
-	
+
 	public synchronized void saveElecState(String[] elecState) throws IOException {
 		try (FileChannel channel = FileChannel.open(
 				tempElecStatePath,
@@ -514,7 +522,7 @@ public class StorageManager {
 
 			channel.force(true);
 		}
-		
+
 		Files.move(
 				tempElecStatePath, 
 				elecStatePath, 
@@ -523,53 +531,53 @@ public class StorageManager {
 				);
 
 	}
-	
+
 	public synchronized String[] loadElecState() throws IOException {
-		
+
 		if (Files.notExists(elecStatePath)) {
 			return new String[] {"0", null};
 		}
-		
+
 		String [] elecState = new String[2];
 		int i = 0;
-		
+
 		try (BufferedReader reader = Files.newBufferedReader(elecStatePath)) {
 			String line;
-			
+
 			while ((line = reader.readLine()) != null) {
-				
+
 				if (line.isBlank()) {
-	                continue;
-	            }
-				
+					continue;
+				}
+
 				if (i >= elecState.length) {
-	                throw new IOException("Invalid election state file");
-	            }
-				
+					throw new IOException("Invalid election state file");
+				}
+
 				if (line.equals("null")) {
 					line = null;
 				}
-				
+
 				elecState[i] = line == null ? null : line.trim();
-	            i++;
+				i++;
 			}
 		}
-		
-		if (i != 2) {
-	        throw new IOException("Invalid election state file");
-	    }
 
-	    return elecState;
-		
+		if (i != 2) {
+			throw new IOException("Invalid election state file");
+		}
+
+		return elecState;
+
 	}
-	
+
 	public synchronized void truncateLogFrom(long index) throws IOException {
 		try (FileChannel channel = FileChannel.open(
 				tempLogPath, 
 				StandardOpenOption.CREATE,
 				StandardOpenOption.WRITE,
 				StandardOpenOption.TRUNCATE_EXISTING )) {
-			
+
 			try (BufferedReader reader = Files.newBufferedReader(logPath)) {
 				String line;
 
@@ -577,27 +585,27 @@ public class StorageManager {
 					if (line.isBlank()) {
 						continue;
 					}
-					
+
 					if(Long.parseLong(line.split(" ")[0]) >= index) {
 						continue;
-					
+
 					} else {
 						String record = line + System.lineSeparator();
 
 						ByteBuffer buffer =
-						        ByteBuffer.wrap(record.getBytes(StandardCharsets.UTF_8));
-						
+								ByteBuffer.wrap(record.getBytes(StandardCharsets.UTF_8));
+
 						while (buffer.hasRemaining()) {
 							channel.write(buffer);
 						}
 					}
-					
+
 				}
 			}
-			
+
 			channel.force(true);
 		}
-		
+
 		Files.move(
 				tempLogPath, 
 				logPath, 
@@ -605,70 +613,171 @@ public class StorageManager {
 				StandardCopyOption.ATOMIC_MOVE
 				);
 	}
-	
+
 	public synchronized void compactLogThrough(long index) throws IOException {
-	    try (FileChannel channel = FileChannel.open(
-	            tempLogPath,
-	            StandardOpenOption.CREATE,
-	            StandardOpenOption.WRITE,
-	            StandardOpenOption.TRUNCATE_EXISTING)) {
+		try (FileChannel channel = FileChannel.open(
+				tempLogPath,
+				StandardOpenOption.CREATE,
+				StandardOpenOption.WRITE,
+				StandardOpenOption.TRUNCATE_EXISTING)) {
 
-	        try (BufferedReader reader = Files.newBufferedReader(logPath)) {
-	            String line;
+			try (BufferedReader reader = Files.newBufferedReader(logPath)) {
+				String line;
 
-	            while ((line = reader.readLine()) != null) {
-	                if (line.isBlank()) {
-	                    continue;
-	                }
+				while ((line = reader.readLine()) != null) {
+					if (line.isBlank()) {
+						continue;
+					}
 
-	                if (Long.parseLong(line.split(" ")[0]) <= index) {
-	                    continue;
-	                }
+					if (Long.parseLong(line.split(" ")[0]) <= index) {
+						continue;
+					}
 
-	                ByteBuffer buffer = ByteBuffer.wrap(
-	                    (line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8)
-	                );
+					ByteBuffer buffer = ByteBuffer.wrap(
+							(line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8)
+							);
 
-	                while (buffer.hasRemaining()) {
-	                    channel.write(buffer);
-	                }
-	            }
-	        }
+					while (buffer.hasRemaining()) {
+						channel.write(buffer);
+					}
+				}
+			}
 
-	        channel.force(true);
-	    }
+			channel.force(true);
+		}
 
-	    Files.move(
-	        tempLogPath,
-	        logPath,
-	        StandardCopyOption.REPLACE_EXISTING,
-	        StandardCopyOption.ATOMIC_MOVE
-	    );
+		Files.move(
+				tempLogPath,
+				logPath,
+				StandardCopyOption.REPLACE_EXISTING,
+				StandardCopyOption.ATOMIC_MOVE
+				);
 	}
-	
+
 	public synchronized long loadEntryTerm(long index) throws IOException {
 		if (index == 0l) {
 			return 0l;
 		}
-		
+
 		if (index == getSnapshotBoundary()) {
 			return getSnapshotTerm();
 		}
-		
-			
+
+
 		List<String[]> log = loadLog();
 		long term = -1l;
-		
+
 		for (String[] entry : log) {
 			if (Long.parseLong(entry[0]) != index) {
 				continue;
 			}
-			
+
 			term = Long.parseLong(entry[1]);
 			break;
 		}
-		
+
 		return term;
-		
+
 	}
+	
+	public synchronized void writeSnapshotInstallIntent(Long boundaryIndex, Long boundaryTerm, boolean retainSuffix) throws IOException {
+		try (FileChannel channel = FileChannel.open(
+				tempPendingSnapshotPath,
+				StandardOpenOption.CREATE,
+				StandardOpenOption.WRITE,
+				StandardOpenOption.TRUNCATE_EXISTING )) {
+
+			ByteBuffer boundaryIndexLine =
+					ByteBuffer.wrap(
+							("boundaryIndex = " + boundaryIndex + System.lineSeparator())
+							.getBytes(StandardCharsets.UTF_8)
+							);
+
+			while (boundaryIndexLine.hasRemaining()) {
+				channel.write(boundaryIndexLine);
+			}
+			
+			ByteBuffer boundaryTermLine =
+					ByteBuffer.wrap(
+							("boundaryTerm = " + boundaryTerm + System.lineSeparator())
+							.getBytes(StandardCharsets.UTF_8)
+							);
+
+			while (boundaryTermLine.hasRemaining()) {
+				channel.write(boundaryTermLine);
+			}
+			
+			ByteBuffer retainSuffixLine =
+					ByteBuffer.wrap(
+							("retainSuffix = " + retainSuffix + System.lineSeparator())
+							.getBytes(StandardCharsets.UTF_8)
+							);
+
+			while (retainSuffixLine.hasRemaining()) {
+				channel.write(retainSuffixLine);
+			}
+			
+			channel.force(true);
+		}
+		
+		Files.move(
+				tempPendingSnapshotPath, 
+				pendingSnapshotPath, 
+				StandardCopyOption.REPLACE_EXISTING, 
+				StandardCopyOption.ATOMIC_MOVE
+				);
+	}
+
+	public synchronized String[] loadSnapshotInstallIntent() throws IOException {
+	    if (Files.notExists(pendingSnapshotPath)) {
+	        return null;
+	    }
+
+	    List<String> lines = Files.readAllLines(
+	            pendingSnapshotPath, StandardCharsets.UTF_8);
+
+	    if (lines.size() != 3) {
+	        throw new IOException("Invalid snapshot installation marker length");
+	    }
+
+	    String[] expectedKeys = {
+	        "boundaryIndex", "boundaryTerm", "retainSuffix"
+	    };
+
+	    String[] snapshotInstallIntent = new String[3];
+
+	    for (int i = 0; i < 3; i++) {
+	        String[] parts = lines.get(i).split("=", 2);
+
+	        if (parts.length != 2 ||
+	                !parts[0].trim().equals(expectedKeys[i])) {
+	            throw new IOException("Invalid snapshot installation marker field");
+	        }
+
+	        snapshotInstallIntent[i] = parts[1].trim();
+	    }
+
+	    try {
+	        long boundaryIndex = Long.parseLong(snapshotInstallIntent[0]);
+	        long boundaryTerm = Long.parseLong(snapshotInstallIntent[1]);
+
+	        if (boundaryIndex <= 0 || boundaryTerm <= 0) {
+	            throw new IOException("Invalid snapshot boundary index or term");
+	        }
+	    } catch (NumberFormatException e) {
+	        throw new IOException("Invalid snapshot installation metadata", e);
+	    }
+
+	    if (!snapshotInstallIntent[2].equals("true") &&
+	            !snapshotInstallIntent[2].equals("false")) {
+	        throw new IOException("Invalid retainSuffix value");
+	    }
+
+	    return snapshotInstallIntent;
+	}
+	
+	public synchronized void clearSnapshotInstallIntent() throws IOException {
+		Files.deleteIfExists(pendingSnapshotPath);
+	}
+	
 }
