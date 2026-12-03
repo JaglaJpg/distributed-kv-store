@@ -41,6 +41,8 @@ public class KVNodeC {
         
         OperationProcessor.recoverPendingSnapshotInstall(
 		        storageManager, repState);
+        
+        OperationProcessor.recoverInterruptedCheckpoint(storageManager);
 		
 		String[] savedElecState = storageManager.loadElecState();
 		ElectionState elecState = new ElectionState(savedElecState);
@@ -293,7 +295,6 @@ public class KVNodeC {
         while (listening) {
             new KVClientThread(
                 kvServerSocket.accept(),
-                stateManager,
                 operationProcessor,
                 clusterManager
             ).start();

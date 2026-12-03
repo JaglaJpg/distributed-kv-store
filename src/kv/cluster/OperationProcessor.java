@@ -330,4 +330,31 @@ public class OperationProcessor {
 	    // Installation is now complete.
 	    storage.clearSnapshotInstallIntent();
 	}
+	
+	public static void recoverInterruptedCheckpoint(StorageManager storage) throws IOException {
+		Long boundaryIndex = storage.getSnapshotBoundary();
+		Long boundaryTerm = storage.getSnapshotTerm();
+		List<String[]> log = storage.loadLog();
+		
+		if (log == null || log.isEmpty() || Long.parseLong(log.get(0)[0]) > boundaryIndex) {
+			return;
+		}
+		
+		String[] boundaryEntry = null;
+		
+		for (String[] entry : log) {
+			if (Long.parseLong(entry[0]) != boundaryIndex) {
+				continue;
+			}
+			
+			boundaryEntry = entry;
+			break;
+		}
+		
+		if(boundaryEntry == null || Long.parseLong(boundaryEntry[1]) != boundaryTerm) {
+			throw new IOException("WAL does not match persisted snapshot boundary");
+		}
+		
+		storage.compactLogThrough(boundaryIndex);
+	}
 }

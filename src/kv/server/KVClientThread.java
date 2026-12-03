@@ -16,18 +16,15 @@ import kv.state.StateManager;
 public class KVClientThread extends Thread {
 
     private final Socket kvSocket;
-    private final StateManager stateManager;
     private final OperationProcessor operationProcessor;
     private final ClusterManager cluster;
 
     public KVClientThread(
             Socket kvSocket,
-            StateManager stateManager,
             OperationProcessor operationProcessor,
             ClusterManager clusterManager) {
 
         this.kvSocket = kvSocket;
-        this.stateManager = stateManager;
         this.operationProcessor = operationProcessor;
         this.cluster = clusterManager;
     }
