@@ -64,20 +64,24 @@ public class KVNodeC {
             expectedIndex++;
         }
 
-        // Last valid index, or snapshot boundary if WAL is empty
+     // Last WAL index, or snapshot boundary if WAL is empty
         long latestIndex = expectedIndex - 1;
 
+        // Metadata must not claim entries beyond the WAL
         if (latestIndex < repState.getLogEnd()) {
             throw new IOException("Replication metadata ahead of WAL");
         }
 
-        if (latestIndex > repState.getLogEnd()) {
-            while (repState.getLogEnd() < latestIndex) {
-                repState.incrementLogEnd();
-            }
+        // Reconcile metadata with the persisted snapshot boundary
+        repState.reconcileSnapshotBoundary(snapshotBoundary);
 
-            storageManager.saveRepState(repState.getRepState());
+        // Recover logEnd from the validated WAL
+        while (repState.getLogEnd() < latestIndex) {
+            repState.incrementLogEnd();
         }
+
+        // Persist corrected metadata
+        storageManager.saveRepState(repState.getRepState());
 
         KVSharedState state = new KVSharedState();
 		CheckpointCoordinator checkpoint = new CheckpointCoordinator(
