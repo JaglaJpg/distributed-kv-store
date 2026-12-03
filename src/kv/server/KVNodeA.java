@@ -177,17 +177,22 @@ public class KVNodeA {
 		}).start();
 
 		new Thread(() -> {
-
+			boolean reconnecting = false;
 			while (true) {
 			    PeerConnection peer = null;
 				try {
-					System.out.println(
-							NODE_ID + " attempting to connect to next node on port "
-									+ NEXT_CLUSTER_PORT
-							);
+					if (!reconnecting) {
+					    System.out.println(
+					        NODE_ID + " attempting to connect to next node on port "
+					        + NEXT_CLUSTER_PORT
+					    );
+					    reconnecting = true;
+					}
 
 					nextNodeSocket =
 							new Socket("localhost", NEXT_CLUSTER_PORT);
+					
+					reconnecting = false;
 
 					peer = new PeerConnection(SUCCESSOR_ID);
 
@@ -224,9 +229,9 @@ public class KVNodeA {
 				} catch (IOException e) {
 
 					// new Socket(...) failed because successor isn't available yet.
-					System.out.println(
-							NODE_ID + " could not connect to next node. Retrying..."
-							);
+					//System.out.println(
+					//		NODE_ID + " could not connect to next node. Retrying..."
+					//		);
 
 				} catch (InterruptedException e) {
 				    Thread.currentThread().interrupt();
@@ -248,7 +253,7 @@ public class KVNodeA {
 				}
 				
 				try {
-					Thread.sleep(2000);
+					Thread.sleep(200);
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 					return;

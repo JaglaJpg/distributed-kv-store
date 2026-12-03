@@ -201,56 +201,61 @@ public class KVNodeB {
 
         // Outgoing cluster connection and reconnection
         new Thread(() -> {
+        	boolean reconnecting = false;
+			while (true) {
+			    PeerConnection peer = null;
+				try {
+					if (!reconnecting) {
+					    System.out.println(
+					        NODE_ID + " attempting to connect to next node on port "
+					        + NEXT_CLUSTER_PORT
+					    );
+					    reconnecting = true;
+					}
 
-            while (true) {
-                PeerConnection peer = null;
+					nextNodeSocket =
+							new Socket("localhost", NEXT_CLUSTER_PORT);
+					
+					reconnecting = false;
 
-                try {
-                    System.out.println(
-                        NODE_ID + " attempting to connect to next node on port "
-                        + NEXT_CLUSTER_PORT
-                    );
+					peer = new PeerConnection(SUCCESSOR_ID);
 
-                    nextNodeSocket =
-                            new Socket("localhost", NEXT_CLUSTER_PORT);
+					System.out.println(
+							NODE_ID + " successfully connected to next node!"
+							);
 
-                    peer = new PeerConnection(SUCCESSOR_ID);
+					ClusterReaderThread reader =
+							new ClusterReaderThread(
+									nextNodeSocket,
+									peer,
+									clusterManager
+									);
 
-                    System.out.println(
-                        NODE_ID + " successfully connected to next node!"
-                    );
+					ClusterWriterThread writer =
+							new ClusterWriterThread(
+									nextNodeSocket,
+									peer
+									);
 
-                    ClusterReaderThread reader =
-                            new ClusterReaderThread(
-                                nextNodeSocket,
-                                peer,
-                                clusterManager
-                            );
+					reader.start();
+					writer.start();
+					
+					clusterManager.sendHello(peer);
 
-                    ClusterWriterThread writer =
-                            new ClusterWriterThread(
-                                nextNodeSocket,
-                                peer
-                            );
+					// Wait here until this connection's reader dies.
+					reader.join();
+					writer.interrupt();
 
-                    reader.start();
-                    writer.start();
+					System.out.println(
+							NODE_ID + " connection to next node was lost."
+							);
 
-                    clusterManager.sendHello(peer);
+				} catch (IOException e) {
 
-                    reader.join();
-                    writer.interrupt();
-
-                    System.out.println(
-                        NODE_ID + " connection to next node was lost."
-                    );
-
-                } catch (IOException e) {
-                    System.out.println(
-                        NODE_ID
-                        + " could not connect to next node. Retrying..."
-                    );
-
+					// new Socket(...) failed because successor isn't available yet.
+					//System.out.println(
+					//		NODE_ID + " could not connect to next node. Retrying..."
+					//		);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
@@ -275,7 +280,7 @@ public class KVNodeB {
                 }
 
                 try {
-                    Thread.sleep(2000);
+                    Thread.sleep(200);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
