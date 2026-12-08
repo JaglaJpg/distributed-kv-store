@@ -115,7 +115,6 @@ public class OperationProcessor {
 	    }
 	}
 
-
 	public boolean validateInput(String[] input) {
 		if (input == null || input.length == 0) {
 			return false;
@@ -254,8 +253,9 @@ public class OperationProcessor {
 		    );
 		}
 		
-		storage.truncateLogFrom(index);
 		repState.retreatLogEnd(index-1);
+		storage.saveRepState(repState.getRepState());
+		storage.truncateLogFrom(index);
 	}
 	
 	public void waitForCheckpointSignal() {
