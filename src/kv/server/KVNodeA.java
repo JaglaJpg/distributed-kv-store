@@ -99,6 +99,7 @@ public class KVNodeA {
 						stateManager,
 						checkpoint
 						);
+		
 
 		if (repState.getLastApplied() < repState.getCommitIndex()) {
 			operationProcessor.applyCommittedThrough();
