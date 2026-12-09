@@ -131,29 +131,6 @@ public class OperationProcessor {
 		return false;
 	}
 	
-	public List<String[]> loadCatchUpFromLog(long fromExclusive, long toInclusive)
-	        throws IOException {
-
-	    List<String[]> log = storage.loadLog();
-	    List<String[]> result = new ArrayList<>();
-
-	    for (String[] entry : log) {
-	        long index = Long.parseLong(entry[0]);
-
-	        if (index > fromExclusive && index <= toInclusive) {
-	            result.add(entry);
-	        }
-	    }
-
-	    return result;
-	}
-	
-	public boolean requiresSnapshotCatchUp(long followerLogEnd) throws IOException {
-	    long snapshotBoundary = storage.getSnapshotBoundary();
-
-	    return followerLogEnd < snapshotBoundary;
-	}
-	
 	public String[] prepareSnapshotTransfer() throws IOException {
 		String[] transferSnapshot = new String[3];
 		Snapshot snapshot = storage.loadSnapshot();
@@ -175,7 +152,7 @@ public class OperationProcessor {
 		return boundaries;
 	}
 	
-	public void installSnapshotCatchUp(String serialisedSnapshot, long boundaryIndex, long boundaryTerm) throws IOException { //TODO: FIX
+	public void installSnapshotCatchUp(String serialisedSnapshot, long boundaryIndex, long boundaryTerm) throws IOException {
 		Map<String, String> snapshot = storage.deserialiseSnapshot(serialisedSnapshot);
 		boolean retainSuffix = true;
 	

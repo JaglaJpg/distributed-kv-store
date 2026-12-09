@@ -11,7 +11,6 @@ import kv.protocol.ExecutionStatus;
 import kv.protocol.Response;
 import kv.cluster.ClusterManager;
 import kv.cluster.OperationProcessor;
-import kv.state.StateManager;
 
 public class KVClientThread extends Thread {
 

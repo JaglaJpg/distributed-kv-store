@@ -298,7 +298,6 @@ public class ClusterManager {
 
 					} else if (prevLogIndex == operationProcessor.retrieveBoundaryIndexAndTerm()[0]) {
 						myPrevLogTerm = operationProcessor.retrieveBoundaryIndexAndTerm()[1];
-						// TODO: Snapshot boundary term support
 
 					} else {
 						myPrevLogTerm = operationProcessor.retrieveLogTerm(prevLogIndex);

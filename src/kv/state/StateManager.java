@@ -3,11 +3,8 @@ package kv.state;
 import java.io.IOException;
 import java.util.Map;
 
-import kv.cluster.ReplicationState;
 import kv.protocol.ExecutionStatus;
 import kv.protocol.Response;
-import kv.storage.CheckpointCoordinator;
-import kv.storage.StorageManager;
 
 public class StateManager {
 	private final KVSharedState state;
