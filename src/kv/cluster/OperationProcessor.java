@@ -152,7 +152,7 @@ public class OperationProcessor {
 		return boundaries;
 	}
 	
-	public void installSnapshotCatchUp(String serialisedSnapshot, long boundaryIndex, long boundaryTerm) throws IOException {
+	public void installSnapshotCatchUp(String serialisedSnapshot, long boundaryIndex, long boundaryTerm) {
 		Map<String, String> snapshot = storage.deserialiseSnapshot(serialisedSnapshot);
 		boolean retainSuffix = true;
 	
@@ -168,7 +168,13 @@ public class OperationProcessor {
 			repState.installSnapshotBaseline(boundaryIndex, retainSuffix);
 			storage.saveRepState(repState.getRepState());
 			storage.clearSnapshotInstallIntent();
-		} finally {
+			
+		} catch (IOException e) {
+			System.err.println("Fatal persistence failure during snapshot installation. Terminating node.");
+			e.printStackTrace();
+			System.exit(1);
+			
+		}finally {
 			checkpoint.leaveExclusiveOperation();
 		}
 	}
