@@ -63,8 +63,16 @@ public class OperationProcessor {
 	        throws Exception {
 
 	    List<Response> responses = new ArrayList<>();
-	    List<String[]> log = storage.loadLog();
-
+	    List<String[]> log = new ArrayList<>();
+	    
+	    try {
+	    	log = storage.loadLog();
+	    } catch (IOException e) {
+        	System.err.println("Fatal persistence failure while loading committed WAL entries. Terminating node.");
+            e.printStackTrace();
+            System.exit(1);
+        }
+	    
 	    Long lastApplied = repState.getLastApplied();
 	    Long commitIndex = repState.getCommitIndex();
 
@@ -107,7 +115,7 @@ public class OperationProcessor {
 	        	storage.saveRepState(repState.getRepState());
 	        	
 	        } catch (IOException e) {
-	            System.err.println("FATAL: Could not persist replication metadata.");
+	        	System.err.println("Fatal persistence failure after applying committed operation. Terminating node.");
 	            e.printStackTrace();
 	            System.exit(1);
 	        }
