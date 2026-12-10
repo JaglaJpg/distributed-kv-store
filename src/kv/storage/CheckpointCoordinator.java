@@ -5,7 +5,6 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public class CheckpointCoordinator {
 	private boolean signal = false;
-	private boolean checkpointRequested = false;
 	private final AtomicInteger mutationCount = new AtomicInteger();
 	private final ReentrantReadWriteLock globalLock = new ReentrantReadWriteLock(true);
 	
@@ -44,31 +43,17 @@ public class CheckpointCoordinator {
 		mutationCount.set(0);
 	}
 	
-	public synchronized void requestCheckpoint() {
-		if(!checkpointRequested) {
-			checkpointRequested = true;
-		}
-	}
-
 	public synchronized void finishCheckpoint(boolean success) {
 	    if (success) {
 	        resetMutationCount();
 	    }
 
-	    checkpointRequested = false;
 	    notifyAll();
 	}
 
-	
 	public void enterOperation() throws InterruptedException {
-	    synchronized (this) {
-	        while (checkpointRequested) {
-	            wait();
-	        }
-	    }
 	    globalLock.readLock().lock();
 	}
-
 
 	public void leaveOperation() {
 		globalLock.readLock().unlock();

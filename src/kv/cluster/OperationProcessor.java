@@ -246,8 +246,6 @@ public class OperationProcessor {
 	}
 	
 	public void performCheckpoint()  {
-		checkpoint.requestCheckpoint();
-		
 		checkpoint.enterExclusiveOperation();
 		
 		try {
