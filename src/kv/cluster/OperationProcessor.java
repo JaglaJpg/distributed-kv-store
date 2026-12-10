@@ -256,8 +256,9 @@ public class OperationProcessor {
 			checkpoint.finishCheckpoint(true);
 			
 		} catch (IOException e) {
+			System.err.println("Fatal persistence failure during checkpoint. Terminating node.");
 			e.printStackTrace();
-			checkpoint.finishCheckpoint(false);
+			System.exit(1);
 		    
 		} finally {
 			checkpoint.leaveExclusiveOperation();

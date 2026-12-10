@@ -59,6 +59,7 @@ public class CheckpointCoordinator {
 	    notifyAll();
 	}
 
+	
 	public void enterOperation() throws InterruptedException {
 	    synchronized (this) {
 	        while (checkpointRequested) {
@@ -67,6 +68,7 @@ public class CheckpointCoordinator {
 	    }
 	    globalLock.readLock().lock();
 	}
+
 
 	public void leaveOperation() {
 		globalLock.readLock().unlock();

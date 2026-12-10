@@ -349,7 +349,7 @@ public class StorageManager {
 				StandardCopyOption.REPLACE_EXISTING,
 				StandardCopyOption.ATOMIC_MOVE
 				);
-
+		
 		if (retainSuffix) {
 			compactLogThrough(lastApplied);
 		} else {
