@@ -37,7 +37,9 @@ public class OperationProcessor {
 	    	storage.appendOperation(logIndex, term, tokens);
 	    	
 	    } catch (IOException e) {
-	    	throw e;
+	    	System.err.println("Fatal persistence failure during WAL append. Terminating node.");
+	    	e.printStackTrace();
+	    	System.exit(1);
 	    }
 
 	    repState.incrementLogEnd();
@@ -49,6 +51,7 @@ public class OperationProcessor {
 	            storage.saveRepState(repState.getRepState());
 	        } catch (IOException retryFailure) {
 	            System.err.println("FATAL: Could not persist replication metadata.");
+	            retryFailure.printStackTrace();
 	            System.exit(1);
 	        }
 	    }
@@ -99,7 +102,16 @@ public class OperationProcessor {
 	        response = state.applyOperation(tokens);
 	        checkpoint.incrementMutationCount();
 	        repState.incrementLastApplied();
-		    storage.saveRepState(repState.getRepState());
+	        
+	        try {
+	        	storage.saveRepState(repState.getRepState());
+	        	
+	        } catch (IOException e) {
+	            System.err.println("FATAL: Could not persist replication metadata.");
+	            e.printStackTrace();
+	            System.exit(1);
+	        }
+		    
 	    }
 
 	    return response;
@@ -180,7 +192,15 @@ public class OperationProcessor {
 	}
 	
 	public synchronized void persistElecState(String[] elecState) throws IOException {
-		storage.saveElecState(elecState);
+		try {
+			storage.saveElecState(elecState);
+			
+		} catch (IOException e) {
+			System.err.println("Fatal persistence failure during election state update. Terminating node.");
+			e.printStackTrace();
+			System.exit(1);
+		}
+		
 	}
 	
 	public synchronized long retrieveLastLogTerm() throws IOException {
@@ -237,8 +257,16 @@ public class OperationProcessor {
 		}
 		
 		repState.retreatLogEnd(index-1);
-		storage.saveRepState(repState.getRepState());
-		storage.truncateLogFrom(index);
+		
+		try {
+			storage.saveRepState(repState.getRepState());
+			storage.truncateLogFrom(index);
+			
+		} catch (IOException e) {
+			System.err.println("Fatal persistence failure during WAL truncation. Terminating node.");
+			e.printStackTrace();
+			System.exit(1);
+		}
 	}
 	
 	public void waitForCheckpointSignal() {
