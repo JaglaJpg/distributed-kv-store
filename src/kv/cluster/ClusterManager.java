@@ -290,14 +290,24 @@ public class ClusterManager {
 				    return;
 				}
 				
+				Long[] boundaries = operationProcessor.retrieveBoundaryIndexAndTerm();
+				Long boundaryIndex = boundaries[0];
+				Long boundaryTerm = boundaries[1];
+				
+				if (prevLogIndex < boundaryIndex) {
+					peer.queueMessage("APPEND_ENTRIES_RESPONSE "
+				            + elecState.getCurrentTerm() + " false " + prevLogIndex);
+				    return;
+				}
+				
 				try {
 					Long myPrevLogTerm;
 
 					if (prevLogIndex == 0L) {
 						myPrevLogTerm = 0L;
 
-					} else if (prevLogIndex == operationProcessor.retrieveBoundaryIndexAndTerm()[0]) {
-						myPrevLogTerm = operationProcessor.retrieveBoundaryIndexAndTerm()[1];
+					} else if (prevLogIndex == boundaryIndex) {
+						myPrevLogTerm = boundaryTerm;
 
 					} else {
 						myPrevLogTerm = operationProcessor.retrieveLogTerm(prevLogIndex);
