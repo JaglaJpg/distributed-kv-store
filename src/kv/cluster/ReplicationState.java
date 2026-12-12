@@ -42,6 +42,15 @@ public class ReplicationState {
         return commitIndex;
     }
 
+    public synchronized long retreatLogEnd(Long newLogEnd) {
+        if (newLogEnd < commitIndex) {
+            throw new IllegalArgumentException("logEnd cannot be less than commitIndex");
+        }
+
+        logEnd = newLogEnd;
+        return logEnd;
+    }
+    
     public synchronized long incrementLastApplied() {
         if (lastApplied + 1 > commitIndex) {
             throw new IllegalStateException("lastApplied cannot exceed commitIndex");
@@ -51,10 +60,16 @@ public class ReplicationState {
         return lastApplied;
     }
 
-    public synchronized void installSnapshotBaseline(Long boundary) {
-    	commitIndex = boundary;
-    	logEnd = boundary;
+    public synchronized void installSnapshotBaseline(Long boundary, boolean retainSuffix) {
     	lastApplied = boundary;
+    	commitIndex = boundary;
+    	
+    	if (retainSuffix) {
+    		logEnd = Math.max(boundary, logEnd);
+    	} else {
+    		logEnd = boundary;
+    	}
+    	
     }
     
     public synchronized void reconcileSnapshotBoundary(long boundary) {

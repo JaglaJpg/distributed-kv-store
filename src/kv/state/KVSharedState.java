@@ -64,9 +64,13 @@ public class KVSharedState {
 			
 			return new Response(ExecutionStatus.OK_SUCCESS, "Successfully Reset Data Store");
 		});
+		
+		commands.put("NO_OP", (tokens) -> {
+		    return new Response(ExecutionStatus.OK_SUCCESS);
+		});
 	}
 
-	int initialiseState(Snapshot snapshot, List<String[]> operations, Long lastApplied) throws IOException {
+	public int initialiseState(Snapshot snapshot, List<String[]> operations, Long lastApplied) throws IOException {
 	    long latestApplied = snapshot.getCheckNum();
 	    long resetCheckNum = 0;
 
@@ -84,7 +88,7 @@ public class KVSharedState {
 	            break;
 	        }
 
-	        if (op[1].equalsIgnoreCase("RESET")) {
+	        if (op[2].equalsIgnoreCase("RESET")) {
 	            this.store = new ConcurrentHashMap<>();
 	            resetCheckNum = opNum;
 	            break;
@@ -106,7 +110,7 @@ public class KVSharedState {
 	            continue;
 	        }
 
-	        executeCommand(Arrays.copyOfRange(tokens, 1, tokens.length));
+	        executeCommand(Arrays.copyOfRange(tokens, 2, tokens.length));
 	        replayedOperations++;
 	    }
 

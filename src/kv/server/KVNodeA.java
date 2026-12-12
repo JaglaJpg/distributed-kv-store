@@ -8,24 +8,28 @@ import java.util.List;
 import kv.cluster.ClusterManager;
 import kv.cluster.ClusterReaderThread;
 import kv.cluster.ClusterWriterThread;
-import kv.cluster.NodeRole;
+import kv.cluster.ElectionState;
+import kv.cluster.ElectionThread;
 import kv.cluster.OperationProcessor;
 import kv.cluster.PeerConnection;
 import kv.cluster.ReplicationState;
+import kv.state.KVSharedState;
 import kv.state.StateManager;
+import kv.storage.CheckpointCoordinator;
 import kv.storage.StorageManager;
 
 public class KVNodeA {
 	
 	private static final String NODE_ID = "Melchior-1";
 	private static final String SUCCESSOR_ID = "Casper-3";
+	private static final String PREDECESSOR_ID = "Balthasar-2";
 	private static final int CLIENT_PORT = 7001; 
 	private static final int MY_CLUSTER_PORT = 8001; 
 	private static final int NEXT_CLUSTER_PORT = 8003; 
 
 	public static Socket nextNodeSocket = null;
 
-	public static void main(String[] args) throws IOException, InterruptedException {
+	public static void main(String[] args) throws Exception {
 
 		ServerSocket kvServerSocket = null;
 		boolean listening = true;
@@ -34,6 +38,14 @@ public class KVNodeA {
 
 		Long[] savedRepState = storageManager.loadRepState();
 		ReplicationState repState = new ReplicationState(savedRepState);
+		
+		OperationProcessor.recoverPendingSnapshotInstall(
+		        storageManager, repState);
+		
+		OperationProcessor.recoverInterruptedCheckpoint(storageManager);
+		
+		String[] savedElecState = storageManager.loadElecState();
+		ElectionState elecState = new ElectionState(savedElecState);
 		
 		List<String[]> log = storageManager.loadLog();
 		
@@ -73,15 +85,21 @@ public class KVNodeA {
 		// Persist corrected metadata
 		storageManager.saveRepState(repState.getRepState());
 		
-		StateManager stateManager = new StateManager(storageManager, repState);
+		KVSharedState state = new KVSharedState();
+		CheckpointCoordinator checkpoint = new CheckpointCoordinator(
+    	        state.initialiseState(storageManager.loadSnapshot(),storageManager.loadLog(), repState.getLastApplied()));
+		
+		StateManager stateManager = new StateManager(state);
 
 
 		OperationProcessor operationProcessor =
 				new OperationProcessor(
 						repState,
 						storageManager,
-						stateManager
+						stateManager,
+						checkpoint
 						);
+		
 
 		if (repState.getLastApplied() < repState.getCommitIndex()) {
 			operationProcessor.applyCommittedThrough();
@@ -90,13 +108,13 @@ public class KVNodeA {
 		ClusterManager clusterManager =
 				new ClusterManager(
 						NODE_ID,
-						SUCCESSOR_ID,
-						NodeRole.LEADER,
 						operationProcessor,
-						repState
+						repState,
+						elecState
 						);
 
-		new WorkerThread(stateManager).start();
+		new WorkerThread(operationProcessor).start();
+		new ElectionThread(clusterManager).start();
 
 		try {
 			kvServerSocket = new ServerSocket(CLIENT_PORT);
@@ -112,7 +130,7 @@ public class KVNodeA {
 				System.out.println(NODE_ID + " listening for previous node on port " + MY_CLUSTER_PORT);
 				while (true) {
 					Socket acceptedSocket = clusterListener.accept();
-					PeerConnection peer = new PeerConnection();
+					PeerConnection peer = new PeerConnection(PREDECESSOR_ID);
 
 					System.out.println("Previous node connected to " + NODE_ID);
 
@@ -162,19 +180,24 @@ public class KVNodeA {
 		}).start();
 
 		new Thread(() -> {
-
+			boolean reconnecting = false;
 			while (true) {
 			    PeerConnection peer = null;
 				try {
-					System.out.println(
-							NODE_ID + " attempting to connect to next node on port "
-									+ NEXT_CLUSTER_PORT
-							);
+					if (!reconnecting) {
+					    System.out.println(
+					        NODE_ID + " attempting to connect to next node on port "
+					        + NEXT_CLUSTER_PORT
+					    );
+					    reconnecting = true;
+					}
 
 					nextNodeSocket =
 							new Socket("localhost", NEXT_CLUSTER_PORT);
+					
+					reconnecting = false;
 
-					peer = new PeerConnection();
+					peer = new PeerConnection(SUCCESSOR_ID);
 
 					System.out.println(
 							NODE_ID + " successfully connected to next node!"
@@ -209,9 +232,9 @@ public class KVNodeA {
 				} catch (IOException e) {
 
 					// new Socket(...) failed because successor isn't available yet.
-					System.out.println(
-							NODE_ID + " could not connect to next node. Retrying..."
-							);
+					//System.out.println(
+					//		NODE_ID + " could not connect to next node. Retrying..."
+					//		);
 
 				} catch (InterruptedException e) {
 				    Thread.currentThread().interrupt();
@@ -233,7 +256,7 @@ public class KVNodeA {
 				}
 				
 				try {
-					Thread.sleep(2000);
+					Thread.sleep(200);
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 					return;
@@ -245,7 +268,6 @@ public class KVNodeA {
 		while (listening) {
 			new KVClientThread(
 					kvServerSocket.accept(),
-					stateManager,
 					operationProcessor,
 					clusterManager
 					).start();

@@ -8,275 +8,301 @@ import java.util.List;
 import kv.cluster.ClusterManager;
 import kv.cluster.ClusterReaderThread;
 import kv.cluster.ClusterWriterThread;
-import kv.cluster.NodeRole;
+import kv.cluster.ElectionState;
+import kv.cluster.ElectionThread;
 import kv.cluster.OperationProcessor;
 import kv.cluster.PeerConnection;
 import kv.cluster.ReplicationState;
+import kv.state.KVSharedState;
 import kv.state.StateManager;
+import kv.storage.CheckpointCoordinator;
 import kv.storage.StorageManager;
 
 public class KVNodeB {
 
-    private static final String NODE_ID = "Balthasar-2";
-    private static final String SUCCESSOR_ID = "Melchior-1";
-    private static final int CLIENT_PORT = 7002;
-    private static final int MY_CLUSTER_PORT = 8002;
-    private static final int NEXT_CLUSTER_PORT = 8001;
+	private static final String NODE_ID = "Balthasar-2";
+	private static final String SUCCESSOR_ID = "Melchior-1";
+	private static final String PREDECESSOR_ID = "Casper-3";
+	private static final int CLIENT_PORT = 7002;
+	private static final int MY_CLUSTER_PORT = 8002;
+	private static final int NEXT_CLUSTER_PORT = 8001;
 
-    public static Socket nextNodeSocket = null;
+	public static Socket nextNodeSocket = null;
 
-    public static void main(String[] args) throws IOException, InterruptedException {
+	public static void main(String[] args) throws Exception {
 
-        ServerSocket kvServerSocket = null;
-        boolean listening = true;
+		ServerSocket kvServerSocket = null;
+		boolean listening = true;
 
-        StorageManager storageManager = new StorageManager(NODE_ID);
+		StorageManager storageManager = new StorageManager(NODE_ID);
 
-        Long[] savedRepState = storageManager.loadRepState();
-        ReplicationState repState = new ReplicationState(savedRepState);
+		Long[] savedRepState = storageManager.loadRepState();
+		ReplicationState repState = new ReplicationState(savedRepState);
 
-        List<String[]> log = storageManager.loadLog();
+		OperationProcessor.recoverPendingSnapshotInstall(
+				storageManager, repState);
+		
+		OperationProcessor.recoverInterruptedCheckpoint(storageManager);
 
-        long snapshotBoundary = storageManager.getSnapshotBoundary();
+		String[] savedElecState = storageManager.loadElecState();
+		ElectionState elecState = new ElectionState(savedElecState);
 
-        // Validate WAL continuity
-        long expectedIndex = snapshotBoundary + 1;
+		List<String[]> log = storageManager.loadLog();
 
-        for (String[] entry : log) {
-            long index = Long.parseLong(entry[0]);
+		long snapshotBoundary = storageManager.getSnapshotBoundary();
 
-            if (index != expectedIndex) {
-                throw new IOException(
-                    "WAL gap: expected " + expectedIndex + ", found " + index
-                );
-            }
+		// Validate WAL continuity
+		long expectedIndex = snapshotBoundary + 1;
 
-            expectedIndex++;
-        }
+		for (String[] entry : log) {
+			long index = Long.parseLong(entry[0]);
 
-        // Last valid index, or snapshot boundary if WAL is empty
-        long latestIndex = expectedIndex - 1;
+			if (index != expectedIndex) {
+				throw new IOException(
+						"WAL gap: expected " + expectedIndex + ", found " + index
+						);
+			}
 
-        if (latestIndex < repState.getLogEnd()) {
-            throw new IOException("Replication metadata ahead of WAL");
-        }
+			expectedIndex++;
+		}
 
-        if (latestIndex > repState.getLogEnd()) {
-            while (repState.getLogEnd() < latestIndex) {
-                repState.incrementLogEnd();
-            }
+		// Last WAL index, or snapshot boundary if WAL is empty
+		long latestIndex = expectedIndex - 1;
 
-            storageManager.saveRepState(repState.getRepState());
-        }
+		// Metadata must not claim entries beyond the WAL
+		if (latestIndex < repState.getLogEnd()) {
+			throw new IOException("Replication metadata ahead of WAL");
+		}
 
-        StateManager stateManager = new StateManager(storageManager, repState);
+		// Reconcile metadata with the persisted snapshot boundary
+		repState.reconcileSnapshotBoundary(snapshotBoundary);
 
-        OperationProcessor operationProcessor =
-                new OperationProcessor(
-                    repState,
-                    storageManager,
-                    stateManager
-                );
+		// Recover logEnd from the validated WAL
+		while (repState.getLogEnd() < latestIndex) {
+			repState.incrementLogEnd();
+		}
 
-        if (repState.getLastApplied() < repState.getCommitIndex()) {
-            operationProcessor.applyCommittedThrough();
-        }
+		// Persist corrected metadata
+		storageManager.saveRepState(repState.getRepState());
 
-        ClusterManager clusterManager =
-                new ClusterManager(
-                    NODE_ID,
-                    SUCCESSOR_ID,
-                    NodeRole.FOLLOWER,
-                    operationProcessor,
-                    repState
-                );
+		KVSharedState state = new KVSharedState();
+		CheckpointCoordinator checkpoint = new CheckpointCoordinator(
+				state.initialiseState(storageManager.loadSnapshot(),storageManager.loadLog(), repState.getLastApplied()));
 
-        new WorkerThread(stateManager).start();
+		StateManager stateManager = new StateManager(state);
 
-        try {
-            kvServerSocket = new ServerSocket(CLIENT_PORT);
-        } catch (IOException e) {
-            System.err.println(
-                "Could not start " + NODE_ID + " specified port."
-            );
-            System.exit(-1);
-        }
 
-        System.out.println(NODE_ID + " started");
+		OperationProcessor operationProcessor =
+				new OperationProcessor(
+						repState,
+						storageManager,
+						stateManager,
+						checkpoint
+						);
 
-        // Incoming cluster connections
-        new Thread(() -> {
-            try (ServerSocket clusterListener =
-                    new ServerSocket(MY_CLUSTER_PORT)) {
+		if (repState.getLastApplied() < repState.getCommitIndex()) {
+			operationProcessor.applyCommittedThrough();
+		}
 
-                System.out.println(
-                    NODE_ID + " listening for previous node on port "
-                    + MY_CLUSTER_PORT
-                );
+		ClusterManager clusterManager =
+				new ClusterManager(
+						NODE_ID,
+						operationProcessor,
+						repState,
+						elecState
+						);
 
-                while (true) {
-                    Socket acceptedSocket = clusterListener.accept();
-                    PeerConnection peer = new PeerConnection();
+		new WorkerThread(operationProcessor).start();
+		new ElectionThread(clusterManager).start();
 
-                    System.out.println(
-                        "Previous node connected to " + NODE_ID
-                    );
+		try {
+			kvServerSocket = new ServerSocket(CLIENT_PORT);
+		} catch (IOException e) {
+			System.err.println(
+					"Could not start " + NODE_ID + " specified port."
+					);
+			System.exit(-1);
+		}
 
-                    new Thread(() -> {
-                        try {
-                            ClusterReaderThread reader =
-                                    new ClusterReaderThread(
-                                        acceptedSocket,
-                                        peer,
-                                        clusterManager
-                                    );
+		System.out.println(NODE_ID + " started");
 
-                            ClusterWriterThread writer =
-                                    new ClusterWriterThread(
-                                        acceptedSocket,
-                                        peer
-                                    );
+		// Incoming cluster connections
+		new Thread(() -> {
+			try (ServerSocket clusterListener =
+					new ServerSocket(MY_CLUSTER_PORT)) {
 
-                            reader.start();
-                            writer.start();
+				System.out.println(
+						NODE_ID + " listening for previous node on port "
+								+ MY_CLUSTER_PORT
+						);
 
-                            clusterManager.sendHello(peer);
+				while (true) {
+					Socket acceptedSocket = clusterListener.accept();
+					PeerConnection peer = new PeerConnection(PREDECESSOR_ID);
 
-                            reader.join();
-                            writer.interrupt();
+					System.out.println(
+							"Previous node connected to " + NODE_ID
+							);
 
-                        } catch (IOException e) {
-                            System.out.println(
-                                NODE_ID + " lost connection with previous node"
-                            );
+					new Thread(() -> {
+						try {
+							ClusterReaderThread reader =
+									new ClusterReaderThread(
+											acceptedSocket,
+											peer,
+											clusterManager
+											);
 
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            return;
+							ClusterWriterThread writer =
+									new ClusterWriterThread(
+											acceptedSocket,
+											peer
+											);
 
-                        } finally {
-                            try {
-                                acceptedSocket.close();
-                            } catch (IOException e) {
-                                System.err.println(
-                                    NODE_ID
-                                    + " error closing previous-node socket: "
-                                    + e.getMessage()
-                                );
-                            }
+							reader.start();
+							writer.start();
 
-                            clusterManager.removePeer(peer);
-                        }
+							clusterManager.sendHello(peer);
 
-                    }).start();
-                }
+							reader.join();
+							writer.interrupt();
 
-            } catch (IOException e) {
-                System.err.println(
-                    "Cluster listener error on "
-                    + NODE_ID + ": " + e.getMessage()
-                );
-            }
-        }).start();
+						} catch (IOException e) {
+							System.out.println(
+									NODE_ID + " lost connection with previous node"
+									);
 
-        // Outgoing cluster connection and reconnection
-        new Thread(() -> {
+						} catch (InterruptedException e) {
+							Thread.currentThread().interrupt();
+							return;
 
-            while (true) {
-                PeerConnection peer = null;
+						} finally {
+							try {
+								acceptedSocket.close();
+							} catch (IOException e) {
+								System.err.println(
+										NODE_ID
+										+ " error closing previous-node socket: "
+										+ e.getMessage()
+										);
+							}
 
-                try {
-                    System.out.println(
-                        NODE_ID + " attempting to connect to next node on port "
-                        + NEXT_CLUSTER_PORT
-                    );
+							clusterManager.removePeer(peer);
+						}
 
-                    nextNodeSocket =
-                            new Socket("localhost", NEXT_CLUSTER_PORT);
+					}).start();
+				}
 
-                    peer = new PeerConnection();
+			} catch (IOException e) {
+				System.err.println(
+						"Cluster listener error on "
+								+ NODE_ID + ": " + e.getMessage()
+						);
+			}
+		}).start();
 
-                    System.out.println(
-                        NODE_ID + " successfully connected to next node!"
-                    );
+		// Outgoing cluster connection and reconnection
+		new Thread(() -> {
+			boolean reconnecting = false;
+			while (true) {
+				PeerConnection peer = null;
+				try {
+					if (!reconnecting) {
+						System.out.println(
+								NODE_ID + " attempting to connect to next node on port "
+										+ NEXT_CLUSTER_PORT
+								);
+						reconnecting = true;
+					}
 
-                    ClusterReaderThread reader =
-                            new ClusterReaderThread(
-                                nextNodeSocket,
-                                peer,
-                                clusterManager
-                            );
+					nextNodeSocket =
+							new Socket("localhost", NEXT_CLUSTER_PORT);
 
-                    ClusterWriterThread writer =
-                            new ClusterWriterThread(
-                                nextNodeSocket,
-                                peer
-                            );
+					reconnecting = false;
 
-                    reader.start();
-                    writer.start();
+					peer = new PeerConnection(SUCCESSOR_ID);
 
-                    clusterManager.sendHello(peer);
+					System.out.println(
+							NODE_ID + " successfully connected to next node!"
+							);
 
-                    reader.join();
-                    writer.interrupt();
+					ClusterReaderThread reader =
+							new ClusterReaderThread(
+									nextNodeSocket,
+									peer,
+									clusterManager
+									);
 
-                    System.out.println(
-                        NODE_ID + " connection to next node was lost."
-                    );
+					ClusterWriterThread writer =
+							new ClusterWriterThread(
+									nextNodeSocket,
+									peer
+									);
 
-                } catch (IOException e) {
-                    System.out.println(
-                        NODE_ID
-                        + " could not connect to next node. Retrying..."
-                    );
+					reader.start();
+					writer.start();
 
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
+					clusterManager.sendHello(peer);
 
-                } finally {
-                    if (nextNodeSocket != null) {
-                        try {
-                            nextNodeSocket.close();
-                        } catch (IOException e) {
-                            System.err.println(
-                                "Error closing outgoing socket: "
-                                + e.getMessage()
-                            );
-                        }
+					// Wait here until this connection's reader dies.
+					reader.join();
+					writer.interrupt();
 
-                        nextNodeSocket = null;
-                    }
+					System.out.println(
+							NODE_ID + " connection to next node was lost."
+							);
 
-                    if (peer != null) {
-                        clusterManager.removePeer(peer);
-                    }
-                }
+				} catch (IOException e) {
 
-                try {
-                    Thread.sleep(2000);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-            }
+					// new Socket(...) failed because successor isn't available yet.
+					//System.out.println(
+					//		NODE_ID + " could not connect to next node. Retrying..."
+					//		);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return;
 
-        }).start();
+				} finally {
+					if (nextNodeSocket != null) {
+						try {
+							nextNodeSocket.close();
+						} catch (IOException e) {
+							System.err.println(
+									"Error closing outgoing socket: "
+											+ e.getMessage()
+									);
+						}
 
-        while (listening) {
-            new KVClientThread(
-                kvServerSocket.accept(),
-                stateManager,
-                operationProcessor,
-                clusterManager
-            ).start();
+						nextNodeSocket = null;
+					}
 
-            System.out.println(
-                "New " + NODE_ID + " thread started"
-            );
-        }
+					if (peer != null) {
+						clusterManager.removePeer(peer);
+					}
+				}
 
-        kvServerSocket.close();
-    }
+				try {
+					Thread.sleep(200);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return;
+				}
+			}
+
+		}).start();
+
+		while (listening) {
+			new KVClientThread(
+					kvServerSocket.accept(),
+					operationProcessor,
+					clusterManager
+					).start();
+
+			System.out.println(
+					"New " + NODE_ID + " thread started"
+					);
+		}
+
+		kvServerSocket.close();
+	}
 }

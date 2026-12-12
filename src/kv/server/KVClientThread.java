@@ -11,23 +11,19 @@ import kv.protocol.ExecutionStatus;
 import kv.protocol.Response;
 import kv.cluster.ClusterManager;
 import kv.cluster.OperationProcessor;
-import kv.state.StateManager;
 
 public class KVClientThread extends Thread {
 
     private final Socket kvSocket;
-    private final StateManager stateManager;
     private final OperationProcessor operationProcessor;
     private final ClusterManager cluster;
 
     public KVClientThread(
             Socket kvSocket,
-            StateManager stateManager,
             OperationProcessor operationProcessor,
             ClusterManager clusterManager) {
 
         this.kvSocket = kvSocket;
-        this.stateManager = stateManager;
         this.operationProcessor = operationProcessor;
         this.cluster = clusterManager;
     }
@@ -67,7 +63,7 @@ public class KVClientThread extends Thread {
                     if (action.equalsIgnoreCase("GET")) {
 
                         if(cluster.isReady()) {
-                        	response = stateManager.read(tokens);
+                        	response = operationProcessor.executeRead(tokens);
                         } else {
                         	response = new Response(ExecutionStatus.NOT_READY, "This Node is synchronising, retry shortyly");  
                         }
@@ -142,6 +138,9 @@ public class KVClientThread extends Thread {
                         "Failed to get lock when reading: " + e
                     );
                 } catch (ExecutionException e) {
+					// TODO Auto-generated catch block
+					e.printStackTrace();
+				} catch (Exception e) {
 					// TODO Auto-generated catch block
 					e.printStackTrace();
 				}

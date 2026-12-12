@@ -26,6 +26,7 @@ public class ClusterReaderThread extends Thread{
 	    );
 	}
 	
+	@Override
 	public void run() {
 		String line;
 		try {
@@ -40,6 +41,9 @@ public class ClusterReaderThread extends Thread{
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			
+		} catch (Exception e) {
+			// TODO Auto-generated catch block
+			e.printStackTrace();
 		} finally {
 		    try {
 		        socket.close();
