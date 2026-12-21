@@ -48,12 +48,15 @@ public class ClusterManager {
 			TimeUnit.MILLISECONDS.toNanos(rand.nextInt(800, 1501));
 
 	private Set<String> myVotes = new HashSet<>();
+	
+	private final List<String> peerIds;
 
 	public ClusterManager(
 			String nodeId,
 			OperationProcessor operationProcessor,
 			ReplicationState repState,
-			ElectionState elecState) {
+			ElectionState elecState,
+			List<String> peerIds) {
 
 		this.nodeId = nodeId;
 		this.role = NodeRole.FOLLOWER;
@@ -61,6 +64,7 @@ public class ClusterManager {
 		this.repState = repState;
 		this.opStatus = OperationalStatus.SYNCING;
 		this.elecState = elecState;
+		this.peerIds = List.copyOf(peerIds);
 	}
 
 	public void sendHello(PeerConnection peer) {
@@ -809,25 +813,26 @@ public class ClusterManager {
 	}
 
 	public void becomeLeader() throws InterruptedException, Exception {
-		role = NodeRole.LEADER;
-		opStatus = OperationalStatus.SYNCING;
-		leaderId = nodeId;
-		
-		followerProgress.clear();
 
-		for (String follower : List.of("Melchior-1", "Balthasar-2", "Casper-3")) {
-		    if (!follower.equals(nodeId)) {
-		        followerProgress.put(
-		            follower,
-		            new FollowerProgress(repState.getLogEnd() + 1, 0)
-		        );
-		    }
-		}
+	    role = NodeRole.LEADER;
+	    opStatus = OperationalStatus.SYNCING;
+	    leaderId = nodeId;
 
-		Long entryTerm = elecState.getCurrentTerm();
-		operationProcessor.persistOperation(entryTerm, new String[]{"NO_OP"});
-		
-		sendHeartbeat();
+	    followerProgress.clear();
+
+	    for (String follower : peerIds) {
+	        followerProgress.put(
+	            follower,
+	            new FollowerProgress(repState.getLogEnd() + 1, 0)
+	        );
+	    }
+
+	    Long entryTerm = elecState.getCurrentTerm();
+
+	    operationProcessor.persistOperation(
+	        entryTerm, new String[]{"NO_OP"});
+
+	    sendHeartbeat();
 	}
 
 	public boolean acceptLeader(long leaderTerm, String leaderId) throws IOException {
