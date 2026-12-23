@@ -18,7 +18,7 @@ dir /s /b src\*.java > "%SOURCES%"
 
 echo Compiling project...
 
-javac -encoding UTF-8 -d bin @"%SOURCES%"
+javac --release 17 -encoding UTF-8 -d bin @"%SOURCES%"
 
 if errorlevel 1 (
     del "%SOURCES%"

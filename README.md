@@ -1,311 +1,203 @@
 # Distributed KV Store
 
-A Java-based distributed key-value store developed as a hands-on exploration of concurrency, networking, durable storage, replication, consensus, consistency, and fault tolerance.
+A Java-based distributed key-value store developed as a practical exploration of concurrency, networking, persistent storage, distributed consensus and fault tolerance.
 
-The project began as a concurrent, single-node TCP server and has evolved into a three-node replicated system with persistent storage, majority-based commits, automatic leader election, failover, and follower recovery.
+The project began as a concurrent, single-node TCP server and was incrementally extended into a three-node replicated system supporting automatic leader election, majority-based commits, persistent storage and recovery following node failures.
 
-## Current Status
+The primary objective was to develop an understanding of distributed systems through the implementation of their underlying mechanisms, rather than relying on existing distributed database frameworks.
 
-**V3 — Raft-Based Replication and Automatic Failover (In Development).**
+## Key Features
 
-The system currently supports:
+- Three-node cluster with persistent, full-mesh TCP connections.
+- Raft-inspired leader election and automatic failover.
+- Leader-ordered replication and majority-based commits.
+- Client connections to any node, with follower-to-leader write forwarding.
+- Conflicting log entry detection and reconciliation.
+- Write-ahead logging, persistent snapshots and automatic checkpointing.
+- Automatic follower recovery through log replication or snapshot installation.
+- Recovery mechanisms for interrupted persistence operations.
+- Concurrent client connections and per-key reader/writer coordination.
+- External cluster configuration and interactive client node selection.
 
-- Three independently running Java server nodes
-- Persistent, full-mesh TCP connections between nodes
-- Dynamic leader-follower architecture
-- Automatic leader election and failover
-- Persistent election terms and voting state
-- Log freshness validation during elections
-- Client connections to any node
-- Follower-to-leader forwarding of write operations
-- Term-based, leader-ordered mutation replication
-- Majority-based commits (2 of 3 nodes)
-- Current-term commit restrictions
-- AppendEntries-based replication and heartbeat messages
-- Per-follower replication progress tracking
-- Conflicting uncommitted log entry reconciliation
-- Write-ahead logging (WAL) and durable operation storage
-- Persistent snapshots and automatic checkpointing
-- Recovery through snapshots and WAL replay
-- Leader-driven follower catch-up using missing log entries or snapshot transfers
-- Snapshot installation recovery using persistent installation intent markers
-- Startup and reconnection synchronisation
-- Read/write gating while followers are synchronising
-- Concurrent TCP clients and per-key reader/writer coordination
+The system is implemented using standard Java libraries without external dependencies.
 
-### Current Limitations
+## Getting Started
 
-This is an educational distributed systems implementation, not a production-ready database or a fully verified implementation of Raft.
+### Requirements
 
-- Writes require an available leader and a reachable majority.
-- Follower reads are not guaranteed to be strictly linearizable.
-- Follower reconnection can trigger unnecessary elections and leadership changes.
-- Conflicting log histories and snapshot suffix reconciliation require further targeted testing.
-- Network partitions and arbitrary crash points require further correctness verification.
-- Crash recovery has been tested at selected process-exit points but does not establish complete power-loss durability.
-- Full consensus correctness has not been formally established.
+- Java Development Kit (JDK) 17 or later.
+- Java and javac available on PATH.
+- Windows for the provided build and launch scripts.
 
-## Architecture
+### Building the Project
 
-### Cluster Topology
+From the project root, run:
 
-The cluster consists of three nodes:
+```cmd
+build.bat
+```
 
-| Node | Role | Client Port | Cluster Port |
+This compiles the Java source files into the `bin` directory without requiring an IDE.
+
+### Launching the Cluster
+
+```cmd
+KV_Launcher.bat
+```
+
+The launcher starts all three server nodes and opens an interactive client. The client presents the available nodes and allows the user to select which node to connect to.
+
+### Launching an Individual Node
+
+Individual nodes can also be started manually:
+
+```cmd
+java -cp bin kv.server.KVNode configs/cluster.properties Melchior-1
+```
+
+### Launching a Client
+
+```cmd
+java -cp bin kv.client.KVClient configs/cluster.properties
+```
+
+Alternatively, a target node can be specified directly:
+
+```cmd
+java -cp bin kv.client.KVClient configs/cluster.properties Balthasar-2
+```
+
+### Client Commands
+
+The client supports the following commands:
+
+```text
+PUT <key> <value>
+GET <key>
+DELETE <key>
+RESET
+```
+
+Command names are case-insensitive.
+
+For example:
+
+```text
+PUT name Alice
+GET name
+DELETE name
+```
+
+`RESET` clears all stored key-value pairs and should be used with caution.
+
+## Cluster Configuration
+
+Cluster configuration is defined in `configs/cluster.properties`, allowing node identities, host addresses and ports to be modified independently of the implementation.
+
+The default configuration is:
+
+| Node | Host | Client Port | Cluster Port |
 |---|---|---|---|
-| Melchior (A) | Dynamic | 7001 | 8001 |
-| Balthasar (B) | Dynamic | 7002 | 8002 |
-| Casper (C) | Dynamic | 7003 | 8003 |
+| Melchior-1 | localhost | 7001 | 8001 |
+| Balthasar-2 | localhost | 7002 | 8002 |
+| Casper-3 | localhost | 7003 | 8003 |
 
-Nodes maintain persistent TCP connections for inter-node communication. Clients can connect to any node, while the currently elected leader coordinates mutation ordering and replication.
+Node roles are determined dynamically through the election protocol rather than assigned through configuration.
 
-### Leader Election and Failover
+The provided launcher uses the default node identities. If these identities are modified, the corresponding launcher arguments must also be updated.
 
-Nodes operate as followers, candidates, or leaders.
+## System Architecture
 
-When a follower experiences an election timeout, it can become a candidate, increment its current term, and request votes from other nodes.
+### Leader Election and Replication
 
-Candidates must obtain a majority of votes to become leader. Voting decisions account for election terms, previous votes, and the freshness of the candidate's replicated log.
+The system employs a Raft-inspired replication protocol in which nodes operate as followers, candidates or leaders.
 
-A newly elected leader appends a NO_OP entry in its current term and begins coordinating replication.
+Leadership is established through majority voting, with voting decisions accounting for election terms, previous votes and the freshness of each candidate's log. Election metadata is persisted across restarts.
 
-Election terms and voting state are persisted across restarts.
+Mutation requests received by followers are forwarded to the current leader, which establishes operation ordering and coordinates replication. Entries are persisted locally and replicated to followers through AppendEntries messages.
 
-Nodes observing a higher election term relinquish outdated leadership or candidacy.
+The leader maintains independent replication progress for each follower and advances the commit index subject to majority and current-term commit requirements. Committed operations are subsequently applied to the local state.
 
-### Mutation Processing
-
-1. A client submits a mutation to any node.
-2. A follower forwards the mutation to the current leader, if necessary.
-3. The leader assigns a log index and term and persists the operation.
-4. The leader replicates the operation through AppendEntries messages.
-5. Followers validate the preceding log index and term before accepting entries.
-6. Followers persist accepted entries and acknowledge replication.
-7. The leader tracks replication progress independently for each follower.
-8. The leader advances the commit index once the majority and current-term commit requirements are satisfied.
-9. Committed operations are applied to the in-memory state.
-10. The client receives the operation result.
-
-If a write times out, its commit status may be unknown to the client.
-
-### Replication and Log Consistency
-
-The leader maintains two replication indices for each follower:
-
-- `nextIndex` — the next log entry to send.
-- `matchIndex` — the highest log index known to have been successfully replicated.
-
-Followers validate incoming entries against their local log history.
-
-When inconsistencies are detected, the leader adjusts the follower's replication position and retries. Conflicting uncommitted entries can be removed and replaced with entries from the leader's log.
-
-Each node also maintains:
-
-- `logEnd` — the highest locally persisted log index.
-- `commitIndex` — the highest known committed log index.
-- `lastApplied` — the highest log index applied to the local state.
+Conflicting uncommitted entries are reconciled against the leader's log following leadership changes or follower reconnection.
 
 ### Persistence and Recovery
 
-Each node maintains durable operation history using a write-ahead log and snapshots.
+Each node maintains a write-ahead log, persistent snapshots, replication metadata and election metadata.
 
-On startup, persisted state is reconstructed using the latest snapshot and subsequent committed log entries.
+Automatic checkpointing periodically captures the applied state and compacts the corresponding log history, reducing the amount of replay required during recovery.
 
-Checkpointing reduces the amount of log history required for recovery. Snapshots preserve both the index and term of the last included log entry.
+Followers that fall behind the leader are recovered through ordinary log replication where sufficient log history remains available. Where the required history has been compacted, the leader transfers a snapshot before resuming log replication.
 
-Checkpoint coordination protects state application and replication message preparation against concurrent log compaction.
+Persistent installation intent markers allow interrupted snapshot installations to be identified and recovered during startup. Additional recovery mechanisms address interrupted checkpointing, conflicting log truncation and inconsistencies between persisted replication metadata and the operation log.
 
-### Snapshot Installation
+### Concurrency and Consistency
 
-When a follower falls behind the leader's compacted log boundary, ordinary log replication is no longer sufficient.
+Concurrent client requests are coordinated through per-key reader/writer locking, while broader coordination mechanisms protect state application and replication against concurrent checkpointing.
 
-The leader transfers a snapshot containing the state and its associated boundary index and term through an InstallSnapshot message.
+Read operations are served from the local state of the connected node. This avoids the additional communication overhead associated with forwarding every read to the leader, but does not provide strictly linearizable reads.
 
-The follower determines whether its existing WAL suffix can be retained by comparing the incoming snapshot boundary against its local log history.
+Nodes undergoing synchronisation reject client operations until the required recovery process has completed.
 
-Following successful installation, ordinary AppendEntries replication resumes from the snapshot boundary.
+## Testing and Reliability
 
-Snapshot installation uses a persistent intent marker to support recovery from interrupted installations.
+Development was supported by manual integration testing, regression testing and targeted fault injection.
 
-The marker records:
+Testing has covered:
 
-- Snapshot boundary index
-- Snapshot boundary term
-- Whether the existing WAL suffix should be retained
+- Concurrent client operations and cross-node replication.
+- Persistence across full cluster restarts.
+- Majority availability and write timeouts following quorum loss.
+- Automatic leader election, failover and former leader recovery.
+- Conflicting log histories following leadership changes.
+- WAL-based and snapshot-based follower recovery.
+- Interrupted checkpointing and snapshot installation.
+- Snapshot suffix retention and removal.
+- Persistence failures during log and metadata operations.
+- Simulated network partitions and repeated node failures.
+- Cluster operation with alternative node identities and ports.
 
-The marker is persisted before snapshot installation begins and removed after the snapshot, WAL, and replication metadata have been updated.
+Selected persistence failure scenarios were reproduced through deliberate process termination and injected I/O exceptions, allowing recovery behaviour to be examined at specific stages of persistence operations.
 
-During startup, an outstanding marker allows the node to identify and recover an interrupted installation.
+Detailed testing procedures, observations and results are retained in the [testing documentation](docs/testing/).
 
-### Cluster Synchronisation
+These results demonstrate the observed behaviour of the implementation under the scenarios examined, rather than establishing formal consensus correctness or exhaustive fault tolerance.
 
-Followers synchronise with the current leader through AppendEntries and InstallSnapshot messages.
+## Design Trade-offs and Limitations
 
-The leader determines the required catch-up mechanism using each follower's replication progress and the current snapshot boundary.
+The scope of the project was deliberately constrained to prioritise understandable architecture, persistence and fault recovery over scalability and performance optimisation.
 
-Followers reject client operations while synchronising and transition to `READY` once the required synchronisation has completed.
+The principal limitations are:
 
-This prevents a synchronising follower from serving state known to be outdated. It does not guarantee linearizable follower reads during ordinary replication.
+- Cluster membership is fixed at three nodes.
+- Writes require an available leader and a reachable majority.
+- Local reads are not guaranteed to be linearizable or to provide cross-node read-your-writes consistency.
+- A timed-out mutation may have an unknown commit outcome from the client's perspective.
+- Unnecessary elections may occur during network disruption or reconnection.
+- Recovery testing does not establish complete power-loss durability.
+- The replication protocol has not been formally verified against the complete Raft specification.
 
-## Testing
-
-The project has undergone manual integration, regression, and targeted crash-recovery testing.
-
-Testing across development phases has covered:
-
-- Cluster startup and inter-node connectivity
-- Client operations through leaders and followers
-- Cross-node replication
-- Persistence across full cluster restarts
-- Majority availability with one follower offline
-- Write timeouts without a majority
-- Follower disconnects and repeated reconnections
-- WAL-based catch-up
-- Snapshot recovery
-- Automatic synchronisation after reconnection
-- Leader election and automatic failover
-- Former leader recovery and synchronisation
-- Read and write readiness gating
-- Concurrent writes to the same key
-- Checkpointing during replicated operation processing
-- Snapshot installation following log compaction
-- Snapshot installation followed by WAL catch-up
-- Interrupted snapshot installation before snapshot replacement
-- Interrupted snapshot installation after snapshot and WAL modification
-
-The October 8 regression campaign recorded 10 passing scenarios. A later campaign covered 26 numbered scenarios, with the final scenario's restart-persistence checks passing and its additional cross-node write check not run.
-
-Subsequent V3 testing demonstrated automatic leader failover, snapshot-based follower recovery, and recovery from selected interrupted snapshot installation scenarios.
-
-Unexpected elections were observed during some follower reconnections. State convergence and continued operation were observed despite these leadership changes. The underlying cause remains under investigation.
-
-Earlier regression results have not all been rerun against the latest V3 implementation.
-
-These are manually observed results rather than formal proofs of distributed consistency or exhaustive fault-injection testing.
-
-See [Cluster Regression Test Report](docs/testing/cluster-regression-report.md).
+The system is an educational implementation and is not intended for production deployment.
 
 ## Documentation
 
-- [Distributed Architecture](docs/distributed-architecture.md)
-- [Multi-Node Operation Processing Audit](docs/multinode-operation-processing-audit.md)
-- [Cluster Regression Test Report](docs/testing/cluster-regression-report.md)
+Technical documentation is organised according to its purpose:
 
-## Version History
+- [Architecture](docs/architecture/) — system architecture, configuration decisions and consistency trade-offs.
+- [Audits](docs/audits/) — examinations of component responsibilities and operation processing.
+- [Refactoring](docs/refactor/) — architectural changes and their underlying rationale.
+- [Testing](docs/testing/) — regression reports, fault-injection procedures and recovery observations.
 
-### V3 — Raft-Based Replication and Automatic Failover (In Development)
+Documentation from earlier development phases has been retained to illustrate the architectural evolution of the system. Some historical documents therefore describe implementations that have since been superseded.
 
-Extended the static leader-follower architecture with dynamic leadership and Raft-inspired replicated-log coordination.
+## Development History
 
-Added:
+| Version | Development Focus |
+|---|---|
+| V0 | Concurrent single-node TCP server and in-memory storage. |
+| V1 | Persistent operation logging, snapshots and checkpoint recovery. |
+| V2 | Three-node replication, majority commits and automatic follower recovery. |
+| V3 | Dynamic leadership, Raft-inspired log replication, conflict reconciliation and strengthened failure recovery. |
 
-- Automatic leader election and failover
-- Persistent election terms and voting
-- Candidate log freshness validation
-- AppendEntries replication and heartbeats
-- Per-follower replication progress tracking
-- Term-based log entries
-- Current-term commit restrictions
-- NO_OP entries following leader election
-- Conflicting log reconciliation
-- Snapshot boundary term persistence
-- Leader-driven snapshot installation
-- Checkpoint and replication coordination improvements
-- Persistent snapshot installation intent markers
-- Interrupted snapshot installation recovery
-- Targeted integration and crash-recovery testing
+The final development phase consolidated node startup, externalised cluster configuration and introduced standalone build and launch scripts.
 
-### V2 — Multi-Node Replication and Recovery
-
-Extended the persistent single-node implementation into a three-node distributed system.
-
-Added:
-
-- Leader-follower replication
-- Persistent cluster connections
-- Follower write forwarding
-- Leader-ordered operation logging
-- Majority-based commits
-- Replication indices and commit tracking
-- Automatic follower catch-up
-- Snapshot-based cluster recovery
-- Connection lifecycle management
-- Startup and reconnection synchronisation
-- Client readiness gating
-- Multi-node integration and fault-recovery testing
-
-### V1 — Persistence and Checkpointing
-
-Extended the single-node server with durable storage and crash recovery.
-
-Added:
-
-- Append-only mutation logging
-- Ordered log replay
-- Persistent snapshots
-- Automatic checkpointing
-- Background checkpoint worker
-- Coordination between checkpoints and client operations
-- Snapshot and log-tail recovery
-- Atomic snapshot replacement
-- Length-prefixed persistence encoding
-- Storage durability improvements
-
-### V0 — Concurrent In-Memory Server
-
-Initial implementation focused on networking and concurrency.
-
-Added:
-
-- TCP client/server communication
-- PUT, GET and DELETE operations
-- Multiple concurrent client connections
-- Per-key reader/writer locking
-- Concurrent reads and exclusive writes
-
-## Roadmap
-
-### Completed
-
-- [x] Concurrent single-node server
-- [x] Persistent operation log
-- [x] Crash recovery and WAL replay
-- [x] State snapshots and automatic checkpointing
-- [x] Persistence hardening
-- [x] Three-node cluster networking
-- [x] Static leader-follower replication
-- [x] Majority-based commits
-- [x] Follower forwarding
-- [x] Automatic follower catch-up
-- [x] Snapshot-based recovery
-- [x] Startup and reconnection synchronisation
-- [x] Multi-node regression testing
-- [x] Leader failure detection and election protocol
-- [x] Persistent leader terms and voting
-- [x] Automatic leader failover
-- [x] AppendEntries-based replication
-- [x] Replicated-log consistency mechanisms
-- [x] Leader-driven snapshot installation
-- [x] Checkpoint coordination refactoring
-- [x] Interrupted snapshot installation recovery
-
-### Planned
-
-- [ ] Structured election and leadership transition logging
-- [ ] Investigation of unnecessary reconnection elections
-- [ ] Targeted conflicting log history testing
-- [ ] Snapshot WAL suffix retention and removal testing
-- [ ] Additional crash-injection and recovery testing
-- [ ] Persistence failure handling
-- [ ] Network partition testing
-- [ ] Full V3 regression testing
-- [ ] Stronger follower-read consistency guarantees
-- [ ] Further consensus correctness verification
-
-## Project Goals
-
-The primary objective is to understand distributed systems by implementing their underlying mechanisms rather than relying on existing distributed database frameworks.
-
-Development prioritises correctness, durability, fault recovery, and understandable architecture over throughput or large-scale deployment.
-
-The current development phase focuses on strengthening and verifying the Raft-based replication architecture, particularly under leadership changes, conflicting log histories, network partitions, and interrupted persistence operations.
+Throughout development, the emphasis remained on understanding the relationship between concurrency, persistence, replication and failure recovery, and on examining the trade-offs that arise when extending a local storage system into a distributed one.

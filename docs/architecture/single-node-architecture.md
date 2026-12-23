@@ -1,4 +1,8 @@
-# Architecture
+# Single-Node Architecture
+
+> Historical document: describes the original single-node
+> implementation before distributed replication and subsequent
+> architectural refactoring. Retained for development history.
 
 ## Startup and Recovery Flow
 
